@@ -4,19 +4,17 @@ using static KidsPc.Cover.NativeMethods;
 namespace KidsPc.Cover;
 
 /// <summary>
-/// The 60-second trial. Three independent things end it, each covering failures of the one before:
-/// the normal stop at 60 s, a watchdog thread in the same process at 62 s, and a supervising
-/// process at 65 s, which also brings the desktop back if the trial process dies at any point.
+/// The 60-second trial. Three independent things end it, all timed from the same start:
+/// at 60 s the supervising process switches back and the worker stops; at 62 s a watchdog thread in the
+/// worker switches back and terminates it, even if the supervisor has died; at 65 s the supervisor
+/// terminates a worker that is still running. If the worker dies early, the supervisor switches back at once.
 /// </summary>
 internal static class Trial
 {
     public const string WorkerArgument = "--trial-worker";
     private static readonly TimeSpan Length = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan WatchdogLimit = TimeSpan.FromSeconds(62);
-    private static readonly TimeSpan SupervisorLimit = TimeSpan.FromSeconds(65);
-    private static readonly TimeSpan RecoveryLimit = TimeSpan.FromMinutes(5);
 
-    /// <summary>Runs the lock in a child process and makes sure the normal desktop is back afterwards.</summary>
     public static int Supervise()
     {
         CoverLog.Write("Trial start.");
@@ -27,73 +25,48 @@ internal static class Trial
             return 1;
         }
 
-        int exitCode = 1;
-        try
-        {
-            using Process worker = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, WorkerArgument) { UseShellExecute = false })!;
-            if (worker.WaitForExit(SupervisorLimit))
-            {
-                exitCode = worker.ExitCode;
-            }
-            else
-            {
-                CoverLog.Write("Supervisor: trial process overran; stopping it.");
-                worker.Kill();
-                worker.WaitForExit(TimeSpan.FromSeconds(5));
-            }
-        }
-        catch (Exception ex)
-        {
-            CoverLog.Write($"Supervisor: {ex}");
-        }
-
-        bool restored = WaitForDefaultDesktop();
-        CoverLog.Write($"Trial end. Exit code {exitCode}; normal desktop {(restored ? "is back" : "NOT confirmed")}.");
-        return restored ? exitCode : 1;
-    }
-
-    public static int RunWorker()
-    {
-        var elapsed = Stopwatch.StartNew();
-        new Thread(() => Watchdog(elapsed)) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Watchdog" }.Start();
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-        {
-            LockDesktop.Release();
-            CoverLog.Write($"Unhandled: {e.ExceptionObject}");
-        };
-
+        // Stopwatch timestamps are shared by all processes on Windows, so the worker can use this start too.
+        long start = Stopwatch.GetTimestamp();
         using var stop = new CancellationTokenSource(Length);
-        return LockDesktop.Run(() => new LockWindow(() => Length - elapsed.Elapsed), stop.Token);
+        int exitCode = LockDesktop.Supervise($"{WorkerArgument} {start}", stop.Token); // Kills at stop + 5 s.
+        CoverLog.Write($"Trial end after {Stopwatch.GetElapsedTime(start).TotalSeconds:F1} s. Exit code {exitCode}; active desktop {LockDesktop.GetInputDesktopName() ?? "unknown"}.");
+        return exitCode;
     }
 
-    private static void Watchdog(Stopwatch elapsed)
+    public static int RunWorker(long start)
     {
-        while (elapsed.Elapsed < WatchdogLimit) Thread.Sleep(100);
+        TimeSpan Remaining() => Length - Stopwatch.GetElapsedTime(start);
+        TimeSpan remaining = Remaining();
+        if (remaining <= TimeSpan.Zero || remaining > Length)
+        {
+            CoverLog.Write("Worker refused: the trial start time is not valid.");
+            return 1;
+        }
+
+        new Thread(() => Watchdog(start)) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Watchdog" }.Start();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Abort($"Unhandled: {e.ExceptionObject}");
+
+        using var stop = new CancellationTokenSource(remaining);
+        return LockDesktop.Run(() => new LockWindow(Remaining), stop.Token);
+    }
+
+    private static void Watchdog(long start)
+    {
+        while (Stopwatch.GetElapsedTime(start) < WatchdogLimit) Thread.Sleep(100);
+        Abort("Watchdog: trial overran; terminating.");
+    }
+
+    /// <summary>Not Environment.Exit, which can wait on a hung thread, nor a crash, which can wait on error reporting.</summary>
+    private static void Abort(string reason)
+    {
         try
         {
             LockDesktop.Release();
-            CoverLog.Write("Watchdog: trial overran; terminating.");
+            CoverLog.Write(reason);
         }
         finally
         {
-            // Not Environment.Exit, which can wait on a hung thread.
             TerminateProcess(GetCurrentProcess(), 2);
         }
-    }
-
-    /// <summary>
-    /// The trial process is gone by now. If the sign-in desktop is showing (Ctrl+Alt+Del), wait for the
-    /// person to leave it, because what Windows returns to when the lock desktop has gone is undocumented.
-    /// </summary>
-    private static bool WaitForDefaultDesktop()
-    {
-        var waited = Stopwatch.StartNew();
-        while (LockDesktop.GetInputDesktopName() != "Default")
-        {
-            if (waited.Elapsed > RecoveryLimit) return false;
-            LockDesktop.Release();
-            Thread.Sleep(500);
-        }
-        return true;
     }
 }

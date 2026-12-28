@@ -1,16 +1,20 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32.SafeHandles;
 using static KidsPc.Cover.NativeMethods;
 
 namespace KidsPc.Cover;
 
 /// <summary>
-/// Shows windows on a separate desktop that only SYSTEM can open. One run at a time per process.
-/// The calling thread does all the switching, so a hung or crashed UI thread cannot keep the lock up.
+/// Shows windows on a separate desktop that only SYSTEM can open, using two processes.
+/// <see cref="Supervise"/> owns the desktop and all switching. It starts this exe again on that desktop,
+/// where <see cref="Run"/> shows the windows. A hung or crashed window process cannot keep the lock up.
 /// </summary>
 public static class LockDesktop
 {
@@ -18,86 +22,122 @@ public static class LockDesktop
     private const string DefaultName = "Default";
     private const string SignInName = "Winlogon"; // also hosts Ctrl+Alt+Del and UAC prompts
     private const string SystemOnly = "O:SYD:P(A;;GA;;;SY)";
+    private const string ReadyVariable = "KIDSPC_READY_HANDLE";
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
-
-    private static readonly object SwitchGate = new();
-    private static volatile bool s_released;
+    private static readonly TimeSpan WorkerExitLimit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RecoveryLimit = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// Locks until <paramref name="stop"/> is cancelled. <paramref name="createWindow"/> is called once
-    /// per monitor, on the UI thread. Returns 0 after a normal stop, 1 if the lock failed or ended early.
+    /// Locks until <paramref name="stop"/> is cancelled or the worker exits, then restores the Default desktop.
+    /// The worker is this exe started with <paramref name="workerArguments"/>; it must call <see cref="Run"/>.
+    /// After a stop it has 5 seconds to exit by itself. Returns 0 only if the lock was shown and ended normally.
     /// </summary>
-    public static int Run(Func<Window> createWindow, CancellationToken stop)
+    public static int Supervise(string workerArguments, CancellationToken stop)
     {
-        s_released = false;
         IntPtr lockDesktop = IntPtr.Zero;
-        UiThread? ui = null;
-        bool failed = false;
+        ProcessWaitHandle? worker = null;
+        using var ready = new ManualResetEvent(false);
+        bool ok = false;
         try
         {
-            List<RECT> monitors = GetMonitors();
             lockDesktop = CreateLockDesktop();
-            ui = new UiThread(lockDesktop, monitors, createWindow);
+            worker = StartWorker(workerArguments, ready);
 
             // Switch only once every window exists, so a failure or hang there never hides the real desktop.
-            int signalled = WaitHandle.WaitAny([stop.WaitHandle, ui.Finished, ui.Ready]);
-            if (signalled == 2)
+            if (WaitHandle.WaitAny([stop.WaitHandle, worker, ready]) == 2)
             {
-                if (!SwitchToLock(lockDesktop)) throw new InvalidOperationException("Could not switch to the lock desktop.");
-                ui.Activate();
-                signalled = Guard(lockDesktop, ui, stop);
+                ok = SwitchToLock(lockDesktop);
+                if (ok) Guard(lockDesktop, worker, stop);
             }
-            if (signalled == 1)
+            else
             {
-                CoverLog.Write("UI thread ended before the lock was stopped.");
-                failed = true;
+                CoverLog.Write("Stopped before the lock windows were ready; never switched.");
             }
         }
         catch (Exception ex)
         {
             CoverLog.Write($"Lock failed: {ex}");
-            failed = true;
+            ok = false;
         }
         finally
         {
-            if (!Release()) failed = true;
-            if (ui is not null && !ui.Stop(TimeSpan.FromSeconds(1)))
+            Release();
+            if (worker is not null)
             {
-                CoverLog.Write("UI thread did not stop in time.");
-                failed = true;
+                if (!EndWorker(worker)) ok = false;
+                worker.Dispose();
             }
+            // Keep the lock desktop until Default is back, so Windows always has a desktop to return to.
+            if (!WaitForDefault()) ok = false;
             if (lockDesktop != IntPtr.Zero)
             {
                 bool closed = CloseDesktop(lockDesktop);
                 CoverLog.Write($"CloseDesktop({LockName}): {Result(closed)}");
             }
         }
-        return failed ? 1 : 0;
+        return ok ? 0 : 1;
     }
 
     /// <summary>
-    /// Permanently ends the current lock and returns to the Default desktop. Safe from any thread.
-    /// Returns false if the switch failed, or was left out because the sign-in desktop is showing.
+    /// Worker side: shows one window per monitor until <paramref name="stop"/> is cancelled.
+    /// Only works in a process started by <see cref="Supervise"/>. <paramref name="createWindow"/> is called
+    /// once per monitor, on the UI thread. Returns 0 after a normal stop, otherwise 1.
     /// </summary>
-    internal static bool Release()
+    public static int Run(Func<Window> createWindow, CancellationToken stop)
     {
-        s_released = true; // Guard re-checks this under the gate, so it cannot switch back afterwards.
-        bool entered = Monitor.TryEnter(SwitchGate, 500); // Go ahead even if a switch is stuck.
-        try
+        string? desktop = GetDesktopName(GetThreadDesktop(GetCurrentThreadId()));
+        CoverLog.Write($"Worker started on desktop {desktop ?? "unknown"}.");
+        if (desktop != LockName)
         {
-            string? active = GetInputDesktopName();
-            if (active == DefaultName) return true;
-            if (active == SignInName)
+            CoverLog.Write($"Worker refused: it must be started on {LockName}.");
+            return 1;
+        }
+
+        bool ok = false;
+        var ui = new Thread(() =>
+        {
+            try
             {
-                CoverLog.Write("Sign-in desktop is showing; not switching away from it.");
-                return false;
+                ShowWindows(createWindow, stop);
+                ok = true;
             }
-            return SwitchToDefault(active);
-        }
-        finally
+            catch (Exception ex)
+            {
+                CoverLog.Write($"UI thread failed: {ex}");
+            }
+        }) { IsBackground = true, Name = "Lock UI" };
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        ui.Join();
+
+        Release(); // The supervisor does this too. This covers the supervisor having died.
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Returns to the Default desktop. Safe from any thread. Does nothing if Default is already showing, or
+    /// if the sign-in desktop is, because that must not be dismissed on the person's behalf.
+    /// </summary>
+    internal static void Release()
+    {
+        string? active = GetInputDesktopName();
+        if (active == DefaultName) return;
+        if (active == SignInName)
         {
-            if (entered) Monitor.Exit(SwitchGate);
+            CoverLog.Write("Sign-in desktop is showing; not switching away from it.");
+            return;
         }
+
+        IntPtr desktop = OpenDesktop(DefaultName, 0, false, DESKTOP_SWITCHDESKTOP);
+        if (desktop == IntPtr.Zero)
+        {
+            CoverLog.Write($"OpenDesktop({DefaultName}): {Result(false)}");
+            return;
+        }
+        bool switched = SwitchDesktop(desktop);
+        string result = Result(switched);
+        CoverLog.Write($"SwitchDesktop({DefaultName}) from {active ?? "unknown"}: {result}");
+        if (!CloseDesktop(desktop)) CoverLog.Write($"CloseDesktop({DefaultName}): {Result(false)}");
     }
 
     /// <summary>Name of the desktop receiving input, or null if Windows will not say.</summary>
@@ -109,64 +149,93 @@ public static class LockDesktop
             CoverLog.Write($"OpenInputDesktop: {Result(false)}");
             return null;
         }
-        try
-        {
-            var name = new char[256];
-            if (!GetUserObjectInformation(desktop, UOI_NAME, name, name.Length * sizeof(char), out _))
-            {
-                CoverLog.Write($"GetUserObjectInformation: {Result(false)}");
-                return null;
-            }
-            return new string(name, 0, Array.IndexOf(name, '\0'));
-        }
-        finally
-        {
-            if (!CloseDesktop(desktop)) CoverLog.Write($"CloseDesktop(input): {Result(false)}");
-        }
+        string? name = GetDesktopName(desktop);
+        if (!CloseDesktop(desktop)) CoverLog.Write($"CloseDesktop(input): {Result(false)}");
+        return name;
     }
 
-    private static int Guard(IntPtr lockDesktop, UiThread ui, CancellationToken stop)
+    private static string? GetDesktopName(IntPtr desktop)
+    {
+        var name = new char[256];
+        if (!GetUserObjectInformation(desktop, UOI_NAME, name, name.Length * sizeof(char), out _))
+        {
+            CoverLog.Write($"GetUserObjectInformation: {Result(false)}");
+            return null;
+        }
+        return new string(name, 0, Array.IndexOf(name, '\0'));
+    }
+
+    private static void Guard(IntPtr lockDesktop, WaitHandle worker, CancellationToken stop)
     {
         string? previous = LockName;
-        while (true)
+        while (WaitHandle.WaitAny([stop.WaitHandle, worker], PollInterval) == WaitHandle.WaitTimeout)
         {
-            int signalled = WaitHandle.WaitAny([stop.WaitHandle, ui.Finished], PollInterval);
-            if (signalled != WaitHandle.WaitTimeout) return signalled;
-
             string? active = GetInputDesktopName();
             if (active != previous) CoverLog.Write($"Active desktop: {previous ?? "unknown"} -> {active ?? "unknown"}");
 
             // Only Default is taken back. The sign-in desktop, and anything unknown, is left alone.
             if (active == DefaultName && SwitchToLock(lockDesktop)) active = LockName;
-            if (active == LockName && previous != LockName) ui.Activate();
             previous = active;
         }
     }
 
     private static bool SwitchToLock(IntPtr lockDesktop)
     {
-        lock (SwitchGate)
-        {
-            if (s_released) return false;
-            bool switched = SwitchDesktop(lockDesktop);
-            CoverLog.Write($"SwitchDesktop({LockName}): {Result(switched)}");
-            return switched;
-        }
+        bool switched = SwitchDesktop(lockDesktop);
+        CoverLog.Write($"SwitchDesktop({LockName}): {Result(switched)}");
+        return switched;
     }
 
-    private static bool SwitchToDefault(string? from)
+    /// <summary>
+    /// If the sign-in desktop is showing (Ctrl+Alt+Del), waits for the person to leave it, then switches.
+    /// </summary>
+    private static bool WaitForDefault()
     {
-        IntPtr desktop = OpenDesktop(DefaultName, 0, false, DESKTOP_SWITCHDESKTOP);
-        if (desktop == IntPtr.Zero)
+        var waited = Stopwatch.StartNew();
+        while (GetInputDesktopName() is var active && active != DefaultName)
         {
-            CoverLog.Write($"OpenDesktop({DefaultName}): {Result(false)}");
+            if (waited.Elapsed > RecoveryLimit) return false;
+            if (active != SignInName) Release();
+            Thread.Sleep(PollInterval);
+        }
+        return true;
+    }
+
+    private static ProcessWaitHandle StartWorker(string arguments, ManualResetEvent ready)
+    {
+        string exe = Environment.ProcessPath ?? throw new InvalidOperationException("The path of this exe is unknown.");
+        if (!SetHandleInformation(ready.SafeWaitHandle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) throw LastError("SetHandleInformation");
+        Environment.SetEnvironmentVariable(ReadyVariable, ready.SafeWaitHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture));
+
+        // Every thread in the worker starts on the lock desktop, so none has to be moved there later.
+        var startup = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = $@"winsta0\{LockName}" };
+        char[] commandLine = $"\"{exe}\" {arguments}\0".ToCharArray();
+        if (!CreateProcess(exe, commandLine, IntPtr.Zero, IntPtr.Zero, true, 0, IntPtr.Zero, null, ref startup, out PROCESS_INFORMATION process))
+            throw LastError("CreateProcess");
+
+        var worker = new ProcessWaitHandle(process.hProcess);
+        if (!CloseHandle(process.hThread)) CoverLog.Write($"CloseHandle(thread): {Result(false)}");
+        CoverLog.Write($"Worker process {process.dwProcessId} created.");
+        return worker;
+    }
+
+    /// <summary>Returns true if the worker ended by itself with exit code 0.</summary>
+    private static bool EndWorker(ProcessWaitHandle worker)
+    {
+        if (!worker.WaitOne(WorkerExitLimit))
+        {
+            bool killed = TerminateProcess(worker.SafeWaitHandle, 3);
+            CoverLog.Write($"Worker overran; TerminateProcess: {Result(killed)}");
+            worker.WaitOne(WorkerExitLimit);
             return false;
         }
-        bool switched = SwitchDesktop(desktop);
-        string result = Result(switched);
-        CoverLog.Write($"SwitchDesktop({DefaultName}) from {from ?? "unknown"}: {result}");
-        if (!CloseDesktop(desktop)) CoverLog.Write($"CloseDesktop({DefaultName}): {Result(false)}");
-        return switched;
+        if (!GetExitCodeProcess(worker.SafeWaitHandle, out uint exitCode))
+        {
+            CoverLog.Write($"GetExitCodeProcess: {Result(false)}");
+            return false;
+        }
+        CoverLog.Write($"Worker exit code: 0x{exitCode:X}");
+        return exitCode == 0;
     }
 
     private static IntPtr CreateLockDesktop()
@@ -229,107 +298,75 @@ public static class LockDesktop
         return $"failed, error {error} ({Marshal.GetPInvokeErrorMessage(error)})";
     }
 
-    /// <summary>Owns the STA thread and its windows. It never switches desktops.</summary>
-    private sealed class UiThread
+    private static void ShowWindows(Func<Window> createWindow, CancellationToken stop)
     {
-        private readonly IntPtr _desktop;
-        private readonly List<RECT> _monitors;
-        private readonly Func<Window> _createWindow;
-        private readonly List<Window> _windows = [];
-        private readonly Thread _thread;
-        private readonly object _gate = new();
-        private Dispatcher? _dispatcher;
-        private bool _stopping;
+        using EventWaitHandle ready = OpenReadyEvent();
 
-        public ManualResetEvent Ready { get; } = new(false);
-        public ManualResetEvent Finished { get; } = new(false);
+        // A static screen gains nothing from the GPU, and this avoids device loss on desktop switches.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
-        public UiThread(IntPtr desktop, List<RECT> monitors, Func<Window> createWindow)
+        Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        List<Window> windows = GetMonitors().ConvertAll(monitor => ShowOn(monitor, createWindow()));
+
+        // The supervisor switches desktops, so watch for the lock appearing and then take the keyboard.
+        string? previous = null;
+        var timer = new DispatcherTimer { Interval = PollInterval };
+        timer.Tick += (_, _) =>
         {
-            _desktop = desktop;
-            _monitors = monitors;
-            _createWindow = createWindow;
-            _thread = new Thread(Main) { IsBackground = true, Name = "Lock UI" };
-            _thread.SetApartmentState(ApartmentState.STA);
-            _thread.Start();
-        }
+            string? active = GetInputDesktopName();
+            if (active == LockName && previous != LockName) Activate(windows);
+            previous = active;
+        };
+        timer.Start();
 
-        /// <summary>Gives the keyboard to the lock after the desktop changes.</summary>
-        public void Activate()
-        {
-            Dispatcher? dispatcher;
-            lock (_gate) dispatcher = _dispatcher;
-            dispatcher?.BeginInvoke(() =>
-            {
-                foreach (Window window in _windows) window.InvalidateVisual();
-                if (!_windows.Any(w => w.IsActive) && !_windows[0].Activate())
-                    CoverLog.Write("Could not activate the lock window.");
-            });
-        }
+        using CancellationTokenRegistration onStop = stop.Register(() => dispatcher.BeginInvokeShutdown(DispatcherPriority.Send));
+        if (!ready.Set()) throw LastError("SetEvent");
+        Dispatcher.Run();
+    }
 
-        public bool Stop(TimeSpan timeout)
-        {
-            Dispatcher? dispatcher;
-            lock (_gate)
-            {
-                _stopping = true;
-                dispatcher = _dispatcher;
-            }
-            dispatcher?.BeginInvokeShutdown(DispatcherPriority.Send);
-            return _thread.Join(timeout);
-        }
+    private static EventWaitHandle OpenReadyEvent()
+    {
+        string? value = Environment.GetEnvironmentVariable(ReadyVariable);
+        if (!nint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out nint handle))
+            throw new InvalidOperationException($"{ReadyVariable} is missing.");
+        var ready = new EventWaitHandle(false, EventResetMode.ManualReset);
+        ready.SafeWaitHandle.Dispose();
+        ready.SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true);
+        return ready;
+    }
 
-        private void Main()
-        {
-            try
-            {
-                // Must come first: it fails once the thread owns a window, and a Dispatcher owns one.
-                if (!SetThreadDesktop(_desktop)) throw LastError("SetThreadDesktop");
-                CoverLog.Write($"SetThreadDesktop({LockName}): ok");
+    private static void Activate(List<Window> windows)
+    {
+        foreach (Window window in windows) window.InvalidateVisual();
+        if (!windows.Any(w => w.IsActive) && !windows[0].Activate())
+            CoverLog.Write("Could not activate the lock window.");
+    }
 
-                // A static screen gains nothing from the GPU, and this avoids device loss on desktop switches.
-                RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+    private static Window ShowOn(RECT monitor, Window window)
+    {
+        window.Closing += (_, e) => e.Cancel = true; // Alt+F4. Stopping shuts the dispatcher down instead.
 
-                lock (_gate)
-                {
-                    if (_stopping) return;
-                    _dispatcher = Dispatcher.CurrentDispatcher;
-                }
-                foreach (RECT monitor in _monitors) ShowOn(monitor);
-                Ready.Set();
-                Dispatcher.Run();
-            }
-            catch (Exception ex)
-            {
-                CoverLog.Write($"UI thread failed: {ex}");
-            }
-            finally
-            {
-                Finished.Set();
-            }
-        }
+        IntPtr handle = new WindowInteropHelper(window).EnsureHandle();
+        // Moving to a monitor with another DPI makes WPF resize the window, so place it a second time.
+        Place(handle, monitor);
+        Place(handle, monitor);
+        window.Show();
+        Place(handle, monitor);
 
-        private void ShowOn(RECT monitor)
-        {
-            Window window = _createWindow();
-            _windows.Add(window);
-            window.Closing += (_, e) => e.Cancel = true; // Alt+F4. Stopping shuts the dispatcher down instead.
+        if (!GetWindowRect(handle, out RECT actual)) throw LastError("GetWindowRect");
+        CoverLog.Write($"Window shown: monitor {monitor}, window {actual}");
+        return window;
+    }
 
-            IntPtr handle = new WindowInteropHelper(window).EnsureHandle();
-            // Moving to a monitor with another DPI makes WPF resize the window, so place it a second time.
-            Place(handle, monitor);
-            Place(handle, monitor);
-            window.Show();
-            Place(handle, monitor);
+    private static void Place(IntPtr handle, RECT r)
+    {
+        if (!SetWindowPos(handle, HWND_TOPMOST, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, SWP_NOACTIVATE))
+            throw LastError("SetWindowPos");
+    }
 
-            if (!GetWindowRect(handle, out RECT actual)) throw LastError("GetWindowRect");
-            CoverLog.Write($"Window shown: monitor {monitor}, window {actual}");
-        }
-
-        private static void Place(IntPtr handle, RECT r)
-        {
-            if (!SetWindowPos(handle, HWND_TOPMOST, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, SWP_NOACTIVATE))
-                throw LastError("SetWindowPos");
-        }
+    /// <summary>Owns a process handle and is signalled when the process exits.</summary>
+    private sealed class ProcessWaitHandle : WaitHandle
+    {
+        public ProcessWaitHandle(IntPtr process) => SafeWaitHandle = new SafeWaitHandle(process, ownsHandle: true);
     }
 }

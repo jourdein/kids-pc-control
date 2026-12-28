@@ -15,8 +15,8 @@ internal static class CoverLog
         try
         {
             string line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} [{Environment.ProcessId}] {message}{Environment.NewLine}";
-            // Two processes write here, so a brief sharing clash is possible.
-            for (int attempt = 0; attempt < 3; attempt++)
+            // Two processes write here. AppendAllText shuts out other writers, so on a clash wait and retry.
+            for (int attempt = 0; attempt < 10; attempt++)
             {
                 try
                 {

@@ -8,7 +8,9 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        if (args is not (["--trial"] or [Trial.WorkerArgument]))
+        long trialStart = 0;
+        bool isWorker = args is [Trial.WorkerArgument, var start] && long.TryParse(start, out trialStart);
+        if (!isWorker && args is not ["--trial"])
             return Refuse("KidsPc.Cover does nothing on its own yet. Use --trial for the 60-second lock screen trial.");
 
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
@@ -19,7 +21,7 @@ internal static class Program
         if (SessionId() == 0)
             return Refuse("The trial must run in the signed-in session, not session 0. Add -i to the psexec command.");
 
-        return args[0] == "--trial" ? Trial.Supervise() : Trial.RunWorker();
+        return isWorker ? Trial.RunWorker(trialStart) : Trial.Supervise();
     }
 
     private static int Refuse(string message)

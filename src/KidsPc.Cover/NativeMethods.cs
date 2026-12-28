@@ -10,6 +10,7 @@ internal static class NativeMethods
     public const int UOI_NAME = 2;
     public const uint SDDL_REVISION_1 = 1;
     public const int ERROR_FILE_NOT_FOUND = 2;
+    public const uint HANDLE_FLAG_INHERIT = 0x0001;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint MB_ICONINFORMATION = 0x0040;
     public const uint MB_SETFOREGROUND = 0x00010000;
@@ -22,6 +23,25 @@ internal static class NativeMethods
         public int nLength;
         public IntPtr lpSecurityDescriptor;
         public int bInheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFO
+    {
+        public int cb;
+        public IntPtr lpReserved;
+        public string lpDesktop;
+        public IntPtr lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess, hThread;
+        public uint dwProcessId, dwThreadId;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -39,9 +59,9 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr OpenInputDesktop(uint flags, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint access);
 
+    /// <summary>The returned handle belongs to the thread and must not be closed.</summary>
     [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool SetThreadDesktop(IntPtr desktop);
+    public static extern IntPtr GetThreadDesktop(uint threadId);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -80,6 +100,32 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool AttachConsole(uint processId);
+
+    /// <summary>Windows may write to commandLine, so it is a buffer. End it with a null character.</summary>
+    [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CreateProcess(string application, [In, Out] char[] commandLine, IntPtr processSecurity, IntPtr threadSecurity,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags, IntPtr environment, string? directory,
+        ref STARTUPINFO startup, out PROCESS_INFORMATION process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetHandleInformation(SafeHandle handle, uint mask, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetExitCodeProcess(SafeHandle process, out uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool TerminateProcess(SafeHandle process, uint exitCode);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
 
     [DllImport("kernel32.dll")]
     public static extern IntPtr GetCurrentProcess();
