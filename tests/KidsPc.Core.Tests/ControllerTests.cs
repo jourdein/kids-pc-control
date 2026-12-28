@@ -308,6 +308,84 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void SignInAddsTheSessionOnlyForTheRightPin()
+    {
+        var c = _pc.Install();
+
+        Assert.Equal(PinResult.Wrong, c.SignIn(TestPc.WrongPin, "web:a", new("wrong", In(60))));
+        Assert.Empty(c.State.Sessions);
+        Assert.Equal(PinResult.Ok, c.SignIn(TestPc.Pin, "web:a", new("right", In(60))));
+
+        Assert.True(_pc.Restart().HasSession("right"));
+        Assert.Empty(c.State.PinFailures);
+    }
+
+    [Fact]
+    public void SignInStillAnswersWhenSavingFailsAndTheSaveIsRetried()
+    {
+        var c = _pc.Install();
+        BreakSaving();
+
+        Assert.Equal(PinResult.Wrong, c.SignIn(TestPc.WrongPin, "web:a", new("wrong", In(60))));
+        Assert.Equal(1, c.State.PinFailures["web:a"].Count);
+        Assert.Equal(PinResult.Ok, c.SignIn(TestPc.Pin, "web:a", new("right", In(60))));
+        Assert.True(c.HasSession("right"));
+
+        RepairSaving();
+        c.CancelTimer();
+        Assert.True(_pc.Restart().HasSession("right"));
+    }
+
+    [Fact]
+    public void ChangingPinCanKeepTheCallerSignedIn()
+    {
+        var c = _pc.Install();
+        c.AddSession(new("other", In(60)));
+
+        Assert.False(c.ChangePin(TestPc.WrongPin, "222222", "pc", new("caller", In(60))));
+        Assert.False(c.HasSession("caller"));
+        Assert.True(c.ChangePin(TestPc.Pin, "222222", "pc", new("caller", In(60))));
+
+        Assert.Equal("caller", Assert.Single(_pc.Restart().State.Sessions).TokenHash);
+    }
+
+    [Fact]
+    public void SnapshotIsTakenWhileNothingCanChange()
+    {
+        _pc.Install();
+        var clock = new HookedClock();
+        var c = new Controller(_pc.Store, clock);
+        Thread? change = null;
+        clock.OnRead = () =>
+        {
+            clock.OnRead = null;
+            change = new(() => c.SetInternet(false));
+            change.Start();
+            Assert.False(change.Join(TimeSpan.FromMilliseconds(200)));
+        };
+
+        var snapshot = c.Snapshot();
+
+        Assert.NotNull(change);
+        change.Join();
+        Assert.True(snapshot.Settings.InternetOn);
+        Assert.Equal(TestPc.Start, snapshot.Now);
+        Assert.False(snapshot.Decision.Locked);
+        Assert.Equal(ActionKind.None, snapshot.State.Action);
+    }
+
+    private sealed class HookedClock : TimeProvider
+    {
+        public Action? OnRead;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            OnRead?.Invoke();
+            return TestPc.Start;
+        }
+    }
+
+    [Fact]
     public void ObserveHomeSavesOnlyWhenAwayLockedChanges()
     {
         var c = _pc.Install();

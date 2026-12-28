@@ -28,3 +28,6 @@ public record ControlState(ActionKind Action, DateTimeOffset? UnlockUntil, DateT
 public enum LockReason { None, LockNow, Break, Timer, Away }
 
 public record Decision(bool Locked, LockReason Reason, DateTimeOffset? Until);
+
+/// <summary>Everything there is to show, as it was at one moment.</summary>
+public record Snapshot(Settings Settings, ControlState State, Decision Decision, DateTimeOffset Now);

@@ -1,11 +1,14 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using KidsPc.Core;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace KidsPc.Web.Tests;
@@ -31,15 +34,23 @@ internal sealed class TestApp : IDisposable
     internal FakeTimeProvider Clock { get; } = new(Start);
     internal Controller Controller { get; private set; } = null!;
     internal HttpClient Client { get; private set; } = null!;
+    /// <summary>Messages logged as errors.</summary>
+    internal ConcurrentQueue<string> Errors { get; } = new();
+
+    /// <summary>Whether to serve on a real socket, at a port of the system's choosing.</summary>
+    private bool _kestrel;
+
+    internal int Port => new Uri(_app.Urls.First()).Port;
+
     internal Func<string[]> RunningApps { get; set; } = () => ["notepad", "RobloxPlayerBeta"];
 
     private TestApp()
     {
     }
 
-    internal static async Task<TestApp> Create()
+    internal static async Task<TestApp> Create(bool kestrel = false)
     {
-        var test = new TestApp();
+        var test = new TestApp { _kestrel = kestrel };
         new StateStore(test.Folder).Save(
             new Settings("Asia/Kuala_Lumpur", [],
                 [new("roblox", "Roblox", ["RobloxPlayerBeta"], ["\\Roblox\\"], true)], true,
@@ -60,7 +71,11 @@ internal sealed class TestApp : IDisposable
     {
         Controller = new(new StateStore(Folder), Clock);
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
+        if (_kestrel)
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        else
+            builder.WebHost.UseTestServer();
+        builder.Logging.AddProvider(new ErrorLog(Errors));
         _app = builder.Build();
         _app.Use((context, next) =>
         {
@@ -70,8 +85,11 @@ internal sealed class TestApp : IDisposable
         });
         WebApp.Map(_app, Controller, () => RunningApps());
         await _app.StartAsync();
-        Client = _app.GetTestClient();
-        Client.BaseAddress = new("https://localhost");
+        if (!_kestrel)
+        {
+            Client = _app.GetTestClient();
+            Client.BaseAddress = new("https://localhost");
+        }
     }
 
     internal Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null,
@@ -124,5 +142,26 @@ internal sealed class TestApp : IDisposable
     {
         _app.DisposeAsync().AsTask().GetAwaiter().GetResult();
         Directory.Delete(Folder, recursive: true);
+    }
+}
+
+/// <summary>Keeps what is logged as an error.</summary>
+internal sealed class ErrorLog(ConcurrentQueue<string> errors) : ILoggerProvider, ILogger
+{
+    public ILogger CreateLogger(string categoryName) => this;
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        if (IsEnabled(logLevel))
+            errors.Enqueue(formatter(state, exception));
+    }
+
+    public void Dispose()
+    {
     }
 }

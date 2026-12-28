@@ -77,18 +77,38 @@ public class Controller
         if (!ReferenceEquals(state, _state))
             Set(state);
         else if (_unsaved)
-        {
-            // A disk that cannot be written must not stop a parent's PIN from working.
-            try
-            {
-                Save();
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
+            TrySave();
         return result;
     }, retrySave: false);
+
+    /// <summary>
+    /// Checks a PIN and, if it is right, adds the session, in one step so that the PIN cannot change in
+    /// between. A failure to save does not change the answer: the session and the count of wrong tries
+    /// apply in memory, and later calls keep trying to save them.
+    /// </summary>
+    /// <param name="s">The session, with its token already hashed.</param>
+    public PinResult SignIn(string pin, string source, Session s) => Run(() =>
+    {
+        var (result, state) = TryPin(pin, source);
+        if (result == PinResult.Ok)
+            state = state with { Sessions = With(state.Sessions, s) };
+
+        var changed = !ReferenceEquals(state, _state);
+        _state = state;
+        if (changed || _unsaved)
+            TrySave();
+        return result;
+    }, retrySave: false);
+
+    /// <summary>The settings, the state and what they decide, all as of one moment.</summary>
+    public Snapshot Snapshot()
+    {
+        lock (_lock)
+        {
+            var now = Now;
+            return new(_settings, _state, RuleEngine.Evaluate(_settings, _state, now), now);
+        }
+    }
 
     public DateTimeOffset? PausedUntil(string source)
     {
@@ -194,7 +214,17 @@ public class Controller
     /// Changes the PIN and signs every session out. Returns false if the current PIN is wrong or the
     /// source is paused.
     /// </summary>
-    public bool ChangePin(string current, string next, string source) => Run(() =>
+    public bool ChangePin(string current, string next, string source) =>
+        ChangePin(current, next, source, sessions: []);
+
+    /// <summary>
+    /// Changes the PIN and, in the same step, signs every session out but the caller's new one.
+    /// </summary>
+    /// <param name="s">The caller's session, with its token already hashed.</param>
+    public bool ChangePin(string current, string next, string source, Session s) =>
+        ChangePin(current, next, source, sessions: [s]);
+
+    private bool ChangePin(string current, string next, string source, Session[] sessions) => Run(() =>
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(source);
@@ -202,7 +232,7 @@ public class Controller
 
         var (result, state) = TryPin(current, source);
         if (result == PinResult.Ok)
-            Set(_settings with { PinHash = PinHasher.Hash(next) }, state with { Sessions = [] });
+            Set(_settings with { PinHash = PinHasher.Hash(next) }, state with { Sessions = sessions });
         else if (!ReferenceEquals(state, _state))
             Set(state);
         return result == PinResult.Ok;
@@ -219,9 +249,7 @@ public class Controller
     /// <param name="s">The session, with its token already hashed.</param>
     public void AddSession(Session s) => Run(() =>
     {
-        var now = Now;
-        var live = _state.Sessions.Where(x => x.ExpiresAt > now).TakeLast(MaxSessions - 1);
-        Set(_state with { Sessions = [.. live, s] });
+        Set(_state with { Sessions = With(_state.Sessions, s) });
     });
 
     public bool HasSession(string tokenHash)
@@ -249,6 +277,12 @@ public class Controller
         return (ok ? PinResult.Ok : PinResult.Wrong, state);
     }
 
+    private Session[] With(Session[] sessions, Session added)
+    {
+        var now = Now;
+        return [.. sessions.Where(s => s.ExpiresAt > now).TakeLast(MaxSessions - 1), added];
+    }
+
     private BlockedApp App(string id) =>
         _settings.Apps.FirstOrDefault(a => a.Id == id)
             ?? throw new KeyNotFoundException("There is no app with that id.");
@@ -269,6 +303,18 @@ public class Controller
         _unsaved = true;
         _store.Save(_settings, _state);
         _unsaved = false;
+    }
+
+    // A disk that cannot be written must not stop a parent's PIN from working.
+    private void TrySave()
+    {
+        try
+        {
+            Save();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private void Run(Action action) => Run(() =>

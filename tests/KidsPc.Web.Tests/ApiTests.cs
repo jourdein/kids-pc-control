@@ -133,6 +133,43 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StateDuringABreakAndUnlockingUntilTheNextOne()
+    {
+        var cookie = await _pc.SignIn();
+        _pc.Controller.SetBreaks([new(DayOfWeek.Monday, new(9, 0), new(11, 0)),
+            new(DayOfWeek.Monday, new(13, 0), new(15, 0))]);
+
+        var state = await _pc.State(cookie);
+        Assert.True(state.GetProperty("locked").GetBoolean());
+        Assert.Equal("break", state.GetProperty("reason").GetString());
+        Assert.Equal(TestApp.Start.AddHours(1), state.GetProperty("until").GetDateTimeOffset());
+        Assert.Equal(TestApp.Start.AddHours(3), state.GetProperty("nextBreak").GetDateTimeOffset());
+
+        await _pc.Send(HttpMethod.Post, "/api/unlock", """{"minutes":null}""", cookie);
+
+        state = await _pc.State(cookie);
+        Assert.False(state.GetProperty("locked").GetBoolean());
+        Assert.Equal(TestApp.Start.AddHours(3), state.GetProperty("unlockUntil").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public async Task StateAwayFromHome()
+    {
+        var cookie = await _pc.SignIn();
+        for (var i = 0; i <= 10; i++)
+        {
+            _pc.Controller.ObserveHome(false);
+            _pc.Clock.Advance(TimeSpan.FromSeconds(30));
+        }
+
+        var state = await _pc.State(cookie);
+
+        Assert.True(state.GetProperty("locked").GetBoolean());
+        Assert.Equal("away", state.GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, state.GetProperty("until").ValueKind);
+    }
+
+    [Fact]
     public async Task UnlockAndTimerShowInTheState()
     {
         var cookie = await _pc.SignIn();
@@ -464,17 +501,90 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.True((await _pc.State(cookie)).GetProperty("locked").GetBoolean());
     }
 
-    [Theory]
-    [InlineData(TestApp.Pin)]
-    [InlineData(TestApp.WrongPin)]
-    public async Task NobodyIsSignedInWhenSavingFails(string pin)
+    [Fact]
+    public async Task TheRightPinSignsInEvenIfSavingFails()
     {
         _pc.BreakSaving();
 
-        var response = await _pc.Login(pin);
-        // A wrong PIN is counted before the save fails.
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.False(response.Headers.Contains("Set-Cookie"));
+        var response = await _pc.Login();
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var cookie = TestApp.CookieOf(response);
+        await _pc.State(cookie);
+        // Later actions still report that the disk cannot be written.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,
+            (await _pc.Send(HttpMethod.Post, "/api/lock", cookie: cookie)).StatusCode);
+    }
+
+    [Fact]
+    public async Task WrongPinsAreStillCountedAndPausedIfSavingFails()
+    {
+        _pc.BreakSaving();
+
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await _pc.Login(TestApp.WrongPin)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await _pc.Login()).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedSignInsPushNoSessionOut(bool savingFails)
+    {
+        var oldest = await _pc.SignIn();
+        for (var i = 1; i < 20; i++)
+            _pc.Controller.AddSession(new($"other-{i}", TestApp.Start.AddDays(1)));
+        var sessions = _pc.Controller.State.Sessions;
+        if (savingFails)
+            _pc.BreakSaving();
+
+        for (var i = 0; i < 6; i++)
+            await _pc.Login(TestApp.WrongPin);
+
+        Assert.Equal(sessions, _pc.Controller.State.Sessions);
+        await _pc.State(oldest);
+    }
+
+    [Fact]
+    public async Task APinChangeDuringASignInLeavesNoSessionForTheOldPin()
+    {
+        // A wrong try, so that the right one changes the state and Changed is raised during the sign-in.
+        await _pc.Login(TestApp.WrongPin);
+        var changed = false;
+        _pc.Controller.Changed += () =>
+        {
+            if (!changed)
+            {
+                changed = true;
+                Assert.True(_pc.Controller.ChangePin(TestApp.Pin, "222222", "pc"));
+            }
+        };
+
+        var cookie = TestApp.CookieOf(await _pc.Login());
+
+        Assert.True(changed);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await _pc.Send(HttpMethod.Get, "/api/state", cookie: cookie)).StatusCode);
+    }
+
+    [Fact]
+    public async Task SignInsAlongsideAPinChangeLeaveNoSessionForTheOldPin()
+    {
+        var cookie = await _pc.SignIn();
+        var logins = Enumerable.Range(0, 2).Select(_ => Task.Run(() => _pc.Login())).ToList();
+        var change = Task.Run(() => _pc.Send(HttpMethod.Put, "/api/pin",
+            new { current = TestApp.Pin, next = "222222" }, cookie));
+        logins.AddRange(Enumerable.Range(0, 2).Select(_ => Task.Run(() => _pc.Login())));
+
+        var response = await change;
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        foreach (var login in await Task.WhenAll(logins))
+            if (login.StatusCode == HttpStatusCode.NoContent)
+                Assert.Equal(HttpStatusCode.Unauthorized,
+                    (await _pc.Send(HttpMethod.Get, "/api/state", cookie: TestApp.CookieOf(login))).StatusCode);
+        await _pc.State(TestApp.CookieOf(response));
+        Assert.Single(_pc.Controller.State.Sessions);
     }
 
     [Fact]
@@ -487,6 +597,7 @@ public sealed class ApiTests : IAsyncLifetime
             new { current = TestApp.Pin, next = "222222" }, cookie);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("restart", (await TestApp.Json(response)).GetProperty("error").GetString());
         await _pc.State(TestApp.CookieOf(response));
     }
 
@@ -502,13 +613,42 @@ public sealed class ApiTests : IAsyncLifetime
         var response = await _pc.Send(new(method), path);
 
         Assert.Equal(status, (int)response.StatusCode);
+        AssertSecurityHeaders(response, api: path.StartsWith("/api"));
+    }
+
+    [Theory]
+    [InlineData(413)]
+    [InlineData(415)]
+    [InlineData(500)]
+    [InlineData(503)]
+    public async Task ErrorResponsesCarryTheSecurityHeaders(int status)
+    {
+        var cookie = await _pc.SignIn();
+        _pc.RunningApps = () => throw new InvalidOperationException();
+        if (status == 503)
+            _pc.BreakSaving();
+
+        var response = await (status switch
+        {
+            413 => _pc.Send(HttpMethod.Put, "/api/breaks", new string(' ', 70_000), cookie),
+            415 => _pc.Send(HttpMethod.Post, "/api/lock", new ByteArrayContent([1]), cookie),
+            500 => _pc.Send(HttpMethod.Get, "/api/running-apps", cookie: cookie),
+            _ => _pc.Send(HttpMethod.Post, "/api/lock", cookie: cookie),
+        });
+
+        Assert.Equal(status, (int)response.StatusCode);
+        AssertSecurityHeaders(response, api: true);
+    }
+
+    private static void AssertSecurityHeaders(HttpResponseMessage response, bool api)
+    {
         string Header(string name) => Assert.Single(response.Headers.GetValues(name));
         Assert.Equal("nosniff", Header("X-Content-Type-Options"));
         Assert.Equal("no-referrer", Header("Referrer-Policy"));
         Assert.Equal("DENY", Header("X-Frame-Options"));
         Assert.Equal("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             Header("Content-Security-Policy"));
-        Assert.Equal(path.StartsWith("/api"), response.Headers.CacheControl?.NoStore ?? false);
+        Assert.Equal(api, response.Headers.CacheControl?.NoStore ?? false);
     }
 
     [Fact]

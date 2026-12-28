@@ -178,13 +178,14 @@ public static class WebApp
         {
             var error = e switch
             {
+                // Derives from IOException, so it must come before the failure to save.
+                BadHttpRequestException b => Error(b.StatusCode, "The request was not understood."),
                 JsonException => Error(StatusCodes.Status400BadRequest, "The request was not understood."),
                 ArgumentException a when changes => Error(StatusCodes.Status400BadRequest, SafeMessage(a)),
                 KeyNotFoundException => Error(StatusCodes.Status404NotFound, e.Message),
                 IOException or UnauthorizedAccessException when changes => Error(
                     StatusCodes.Status503ServiceUnavailable,
                     "This could not be saved, so it may be lost when the PC restarts."),
-                BadHttpRequestException b => Error(b.StatusCode, "The request was not understood."),
                 _ => null,
             };
             if (error is null or IStatusCodeHttpResult { StatusCode: StatusCodes.Status503ServiceUnavailable })
@@ -235,23 +236,16 @@ public static class WebApp
     {
         var pin = Body<LoginBody>(context).Pin;
         var source = Source(context);
-        try
+        var (token, session) = Sessions.New(c);
+        switch (c.SignIn(pin, source, session))
         {
-            switch (c.CheckPin(pin, source))
-            {
-                case PinResult.Ok:
-                    Sessions.Start(context, c);
-                    return Results.NoContent();
-                case PinResult.Paused:
-                    return Paused(c, source);
-                default:
-                    return WrongPin();
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return Error(StatusCodes.Status503ServiceUnavailable,
-                "The PC could not save, so you are not signed in. Try again.");
+            case PinResult.Ok:
+                Sessions.SetCookie(context, token);
+                return Results.NoContent();
+            case PinResult.Paused:
+                return Paused(c, source);
+            default:
+                return WrongPin();
         }
     }
 
@@ -263,18 +257,20 @@ public static class WebApp
             return Paused(c, source);
 
         // Changing the PIN signs everyone out, so the caller needs a new session.
-        var hash = c.Settings.PinHash;
+        var (token, session) = Sessions.New(c);
         try
         {
-            if (!c.ChangePin(body.Current, body.Next, source))
+            if (!c.ChangePin(body.Current, body.Next, source, session))
                 return WrongPin();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException && c.Settings.PinHash != hash)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            && c.HasSession(session.TokenHash))
         {
-            Sessions.Renew(context, c);
+            // The new PIN applies but is not saved. The caller stays signed in to be told so.
+            Sessions.SetCookie(context, token);
             throw;
         }
-        Sessions.Renew(context, c);
+        Sessions.SetCookie(context, token);
         return Results.NoContent();
     }
 
@@ -293,8 +289,7 @@ public static class WebApp
 
     private static IResult State(Controller c)
     {
-        var (settings, state, now) = (c.Settings, c.State, c.Now);
-        var decision = RuleEngine.Evaluate(settings, state, now);
+        var (settings, state, decision, now) = c.Snapshot();
         var unlocked = !decision.Locked && state.Action == ActionKind.Unlock && now < state.UnlockUntil;
         return Results.Json(new
         {
