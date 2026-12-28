@@ -139,3 +139,8 @@ test('editing the program name clears an app name from the list, but not a typed
     page.find('app-process').enter('minecraft');
     assert.equal(page.find('app-name').value, 'Mine');
 });
+
+test('the page shows which version the PC runs', async () => {
+    const page = await openPage();
+    assert.equal(page.text('version'), 'Version 1.2.3');
+});

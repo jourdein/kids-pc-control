@@ -100,7 +100,7 @@ public sealed class ApiTests : IAsyncLifetime
         var state = await _pc.State(cookie);
 
         Assert.Equal(["now", "locked", "reason", "until", "unlockUntil", "timerAt", "nextBreak", "internetOn",
-            "apps", "breaks", "timeZone"], state.EnumerateObject().Select(p => p.Name));
+            "apps", "breaks", "timeZone", "version"], state.EnumerateObject().Select(p => p.Name));
         Assert.Equal(TestApp.Start, state.GetProperty("now").GetDateTimeOffset());
         Assert.False(state.GetProperty("locked").GetBoolean());
         Assert.Equal("none", state.GetProperty("reason").GetString());
@@ -110,6 +110,7 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Matches(@"T\d\d:\d\d:\d\d.*(Z|[+-]\d\d:\d\d)$", state.GetProperty("nextBreak").GetString());
         Assert.True(state.GetProperty("internetOn").GetBoolean());
         Assert.Equal("Asia/Kuala_Lumpur", state.GetProperty("timeZone").GetString());
+        Assert.Matches(@"^\d+\.\d+\.\d+$", state.GetProperty("version").GetString());
         var app = Assert.Single(state.GetProperty("apps").EnumerateArray());
         Assert.Equal(["id", "name", "processNames", "blocked"], app.EnumerateObject().Select(p => p.Name));
         var rest = Assert.Single(state.GetProperty("breaks").EnumerateArray());

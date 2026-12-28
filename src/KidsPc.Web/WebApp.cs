@@ -23,6 +23,7 @@ public static class WebApp
     private const int LargestBody = 64 * 1024;
     private const string TimeFormat = "HH:mm";
     private const string ThisPc = "web:this-pc";
+    private static readonly string Version = typeof(WebApp).Assembly.GetName().Version!.ToString(3);
 
     // A missing field must never be read as a default, which could unlock for longer than asked.
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -322,6 +323,7 @@ public static class WebApp
                 end = b.End.ToString(TimeFormat, CultureInfo.InvariantCulture),
             }),
             timeZone = settings.TimeZoneId,
+            version = Version,
         }, Json);
     }
 }

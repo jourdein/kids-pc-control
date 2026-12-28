@@ -509,6 +509,7 @@ function show(next) {
     showLockControls();
     showInternetAndApps();
     showBreaks();
+    setText($('version'), `Version ${state.version}`);
     if (arriving) restoreDraft();
 
     // Moving a button loses the focus. If the focused one is gone, carry on from the status.

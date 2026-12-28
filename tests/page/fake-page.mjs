@@ -158,7 +158,7 @@ function parse(source) {
 /** What the PC says when it is open and nothing is set. */
 export const open = {
     locked: false, reason: 'none', until: null, unlockUntil: null, timerAt: null, nextBreak: null,
-    internetOn: true, apps: [], breaks: [], timeZone: 'Asia/Kuala_Lumpur',
+    internetOn: true, apps: [], breaks: [], timeZone: 'Asia/Kuala_Lumpur', version: '1.2.3',
 };
 export const lockedByYou = { ...open, locked: true, reason: 'lockNow' };
 
