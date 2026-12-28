@@ -8,7 +8,8 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 - `2026-12-28-kids-pc-control-design.md`: approved design. It decides any question the plan leaves open.
 - `docs/superpowers/plans/2026-12-28-kids-pc-control.md`: the 9-task plan.
 - `.superpowers/sdd/2026-12-28-kids-pc-control/progress.md`: decisions, deferred points and notes for later tasks.
-  Read it before continuing the plan. It is git-ignored, so it exists only on this Mac: never run `git clean -x`.
+  Read it before continuing the plan, and commit it when it changes. It is tracked; the rest of `.superpowers/` is
+  git-ignored working files that exist only on this Mac, so never run `git clean -x`.
 
 ## Status
 

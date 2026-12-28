@@ -1,0 +1,85 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-28-kids-pc-control.md
+Branch feat/kids-pc-control, base 78c2582. User approved: .NET 10 SDK install, multiple agents, building Task 1. Stop after Task 1 for the Windows trial result.
+
+## Pre-flight scan
+| Pair / task | Shared | Finding |
+|---|---|---|
+| 1-6 | LockDesktop.Run, LockWindow.xaml | 6 extends the trial window; signatures agree |
+| 2-3 | Settings, ControlState | 3 consumes as defined; agree |
+| 3-4 | Controller | every route has a method; agree |
+| 4-5 | API | page uses only listed routes; agree |
+| 3-6 | Controller.Current, Unlock(null) | agree; damaged store throws, 6 handles it |
+| 6-7 | Enforcer.cs | sequential edits; agree |
+| 4-8 | WebApp.Map | GAP: no task hosts the web app inside the service |
+| 3-8 | StateStore.Save | installer writes the first settings directly; agree |
+| 1 | self | git init, .gitignore, global.json already done by controller |
+| 2, 3, 4, 5, 6, 7, 9 | self | tests and code agree |
+| 8 | self | see gap above |
+
+Ruling: Task 8 also hosts WebApp in the service on 0.0.0.0:8443 with its certificate — the spec needs it and no task owned it — small rework if misplaced.
+Ruling: global.json pins SDK 10 (latestFeature) — Homebrew also installs 11 — none if wrong.
+Task 1: implementer reported DONE_WITH_CONCERNS (c17a261, base 78c2582). SDK 10.0.405 verified.
+Ruling: start the UI process on KidsPcLock via STARTUPINFO.lpDesktop instead of SetThreadDesktop on an STA thread — COM's hidden STA window can cause error 170 and waste the person's Windows trial — costs a small rework of LockDesktop; the plan's step 4 wording is superseded.
+Task 1: rework 397582b done (new: LockDesktop.Supervise(string workerArguments, CancellationToken stop); Run is worker side). Review dispatched.
+Task 1 review 1: Needs fixes. Important 1 (5-minute recovery limit can strand the person). Fix round 1 sent with Important 1 and Minors 1-4.
+Ruling: include Minors 1-4 in round 1 — they affect the one Windows run a person must do by hand — small extra diff.
+Parked: Minor 5 (split LockDesktop.cs) and Minor 6 (pure decision function with tests) — for Task 6, which builds on this file.
+Task 1: round 1 fixes in 0e456ae; re-review dispatched. Note for Task 6: lock may flicker back when the worker ends early.
+Task 1: fix round 1/5 (5 addressed, 0 open; commits 397582b..0e456ae)
+Task 1: minor (deferred): Trial.cs:65-66 release before logging; Program.cs:20 refusal text uses the relative path
+Task 1: code complete (commits 78c2582..0e456ae, review clean). WAITING for the person's Windows trial (steps 6-7) before Task 2.
+User approved building Tasks 2-5 while the Windows trial runs. Stop before Task 6 until the trial result is in.
+Ruling: overlapping or touching breaks count as one block for Until and NextBreakStart — "unlock until next break" should not relock halfway through a continuous break — small change in RuleEngine if wrong.
+Task 2 dispatched, base 074a12a.
+Task 2: implemented b08cdfa (Core 36/36), DONE_WITH_CONCERNS, none blocking. Review dispatched.
+Task 2: complete (commits 074a12a..b08cdfa, review clean)
+Ruling: Task 2 minors 1, 2, 5 are fixed at the start of Task 3 as a separate commit — same library, small — none if wrong. Minor 4 is covered by Task 3 RejectsBadInput.
+Task 2: minor (deferred): away count restarts on sleep/restart, so sleeping at least every 5 min off home Wi-Fi avoids the away lock; tell the user at the end.
+Ruling: Controller refuses to block Windows-critical processes and KidsPc itself — a mistaken "add app" would make the PC unusable — small list to maintain.
+Ruling: a parent action takes effect in memory even if saving fails, and the error is surfaced — a full disk must not stop Lock now — state may be lost on restart in that case.
+Task 3 dispatched, base b08cdfa.
+Task 3: implemented 7e459a2, 01a71e6 (Core 117/117), DONE_WITH_CONCERNS, none blocking. AddApp creates apps already blocked. Review dispatched.
+Task 3 review 1: Needs fixes. Important: 1 pause survives clock correction (locks parent out of PIN at PC); 2 repeat action after failed save not saved; 3 (plan-mandated) per-IP sources give the kids' PC unlimited tries. Fix round 1 sent.
+Ruling: a pause with more than 5 minutes left is invalid and is dropped — the parent must never be locked out — a kid could gain 5 tries per BIOS clock change plus reboot, which is negligible.
+Ruling: Important 3 — Task 4 maps loopback and every address of the PC itself to one source "web:this-pc", listens on IPv4 only, and Core drops expired pauses and caps PinFailures at 256 entries — supersedes the plan's "web: plus the caller's IP address" — small mapping function if wrong.
+Ruling: round 1 also takes Task 3 minors 2, 3, 5, 6, 7, 8 and the missing tests in 9 — same files, cheap now. Minor 1 deferred (one hash under the lock). Minor 4: Task 6 must treat an exception from CheckPin as "try again", not a wrong PIN.
+Task 3: round 1 fixes in 239dbad (Core 138/138); re-review dispatched.
+Task 3: fix round 1/5 (3 Important + minors addressed, 0 open; commits 01a71e6..239dbad)
+Task 3: complete (commits b08cdfa..239dbad, review clean)
+Task 3: minor (deferred): StateStore.cs:29 backup read has no retry; hashing runs under the shared lock.
+Carry to Task 6: catch ObserveHome save errors separately and still enforce Current; exception from CheckPin means "try again"; log inside Changed handlers.
+Ruling: the page's files are embedded in KidsPc.Web.dll — no loose files, and DevHost and the service serve them the same way — small change if wrong.
+Ruling: TestServer via UseTestServer is fine instead of WebApplicationFactory — the web project is a library with no entry point.
+Task 4 dispatched, base 239dbad.
+Task 4: implemented b9cce42 (Core 139/139, Web 87/87), DONE_WITH_CONCERNS, none blocking. Carry to Task 8: listen on IPv4 only; call Map before other middleware. Review dispatched.
+Task 4 review 1: Needs fixes. Important 1: old-PIN sign-in can outlive a PIN change (reproduced 2/20). Fix round 1 sent with minors 1-5.
+Ruling: Controller gains one locked SignIn(pin, source, session) and a ChangePin overload that adds the caller's session — closes the race for both — small API addition.
+Ruling: Minor 3 — when the PIN is clearly correct and only saving fails, sign in anyway for this run — a full disk must not stop the parent locking the PC — supersedes "503 on save failure" for login; the session may be lost on restart. Wrong tries still count in memory.
+Task 4: round 1 fixes in 87a91b3 (Core 143/143, Web 99/99); re-review dispatched.
+Task 4: fix round 1/5 (6 addressed, 0 open; commits b9cce42..87a91b3)
+Task 4: complete (commits 239dbad..87a91b3, review clean)
+Ruling: the two small out-of-scope points (wrong current PIN with a failing disk gives 401; AddSession internal) go in as a separate first commit of Task 5 — none if wrong.
+Carry to Task 6-8: log a failed TrySave.
+Ruling: DevHost also serves http://localhost:8444 — the built-in browser may refuse a self-signed certificate; both listeners are loopback only and DevHost never ships — none if wrong.
+Task 5 dispatched, base 87a91b3.
+Task 5: implemented e6681b0, 69e6e84 (Core 143, Web 106), DONE_WITH_CONCERNS. Review dispatched.
+Ruling: CancelTimer on a timer that is already due must not unlock — found by the Task 5 agent, real risk of an accidental unlock — goes into Task 5's fix round.
+Carry to Task 8: save the time zone as an IANA name (Asia/Kuala_Lumpur), or the page falls back to the phone's zone.
+Task 5 review 1: Needs fixes. Important: 1 LOCK NOW taps dropped by the 0.7s guard; 2 failure message erased by a later success; 3 stale status shown as live on resume; 4 timed-out PIN change leaves the parent unsure which PIN works. Fix round 1 sent with these, minors 1-10 and the CancelTimer fix.
+Ruling: LOCK NOW is never guarded, queued or hidden behind a stale state — the safe action must always go through — a double tap on Unlock could relock, which is visible and harmless.
+Ruling: minors 1-9 go into round 1, and minor 10 as a small fake-DOM or Node test of app.js if Node is present, with nothing added to the shipped page — the parent relies on this page — moderate diff.
+The user is trying the running copy on 8443/8444 (started by the controller, do not stop it); the agent builds elsewhere and uses other ports.
+Task 5: round 1 fixes in 9008feb (Core 144, Web 107, page 10/10); re-review dispatched.
+Task 5: fix round 1/5 (16 addressed, 1 new open — stacked failure messages cover the status and LOCK NOW; commits 69e6e84..9008feb)
+Ruling: round 2 also takes re-review minors 1-3 (requests sent hours later on resume, a guard test that cannot fail, copied days not checked) — the first can lock or unlock the PC long after the tap — small diff.
+Task 5: minor (deferred): unlocking while away does not say it will lock again; PIN-change wording when the session still works.
+Task 5: round 2 fixes in 2586c0f (Core 144, Web 107, page 26/26); re-review dispatched.
+Task 5: fix round 2/5 (4 addressed, 0 open; commits 9008feb..2586c0f)
+Task 5: complete (commits 87a91b3..2586c0f, review clean). Waiting on the user's page feedback (step 4) and the Windows trial.
+Task 5: minor (deferred): failed "Keep locked" wording; lock failure outliving a lock made elsewhere; good news hidden while a failure shows; 10 s limit not covering internet/app/breaks/PIN; try the page on a real phone.
+Task 5: controller found while showing the page — a tap on LOCK NOW's edge is lost: the :active style moves the button, so pointerup lands on lock-box and no click reaches the button. Important; fix round 3 sent.
+Ruling: the edge-tap fix was made by the controller, not an agent (one CSS line) — verified in the browser with the exact tap that failed before; include it in the final whole-branch review.
+STOPPED before Task 6: waiting for the user's Windows trial result and page feedback. DevHost is running on 8443/8444 for the user.
+Task 5: complete (commits 87a91b3..8c0e148). User approved the control page as it is on 2026-12-29, no changes. Only the Windows trial result is still needed before Task 6.
+Added on request after Task 5: version 0.1.0 (Directory.Build.props, shown at the bottom of the page), CHANGELOG.md, CLAUDE.md, private GitHub repo jourdein/kids-pc-control (3f0d138, 0a14b88). Controller-made; include in the final whole-branch review.
+Ruling: this file is tracked in git although its folder is ignored (added with -f), so commit it whenever it changes — the user asked for the notes to be in the repo.
