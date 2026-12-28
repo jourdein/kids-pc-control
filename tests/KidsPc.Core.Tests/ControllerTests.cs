@@ -298,6 +298,16 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void KeepsTheNewestTwentySessions()
+    {
+        var c = _pc.Install();
+        for (var i = 1; i <= 21; i++)
+            c.AddSession(new($"token-{i}", In(60)));
+
+        Assert.Equal(Enumerable.Range(2, 20).Select(i => $"token-{i}"), c.State.Sessions.Select(s => s.TokenHash));
+    }
+
+    [Fact]
     public void ObserveHomeSavesOnlyWhenAwayLockedChanges()
     {
         var c = _pc.Install();

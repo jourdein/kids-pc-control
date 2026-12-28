@@ -11,6 +11,7 @@ namespace KidsPc.Core;
 public class Controller
 {
     private const int LongestTimerMinutes = 720;
+    private const int MaxSessions = 20;
 
     // Closing these would break Windows.
     private static readonly HashSet<string> WindowsProcesses = new(StringComparer.OrdinalIgnoreCase)
@@ -66,7 +67,8 @@ public class Controller
         get { lock (_lock) return RuleEngine.Evaluate(_settings, _state, Now); }
     }
 
-    private DateTimeOffset Now => _clock.GetUtcNow();
+    /// <summary>The time by the clock the rules use.</summary>
+    public DateTimeOffset Now => _clock.GetUtcNow();
 
     /// <param name="source">"pc" or "web:&lt;ip&gt;".</param>
     public PinResult CheckPin(string pin, string source) => Run(() =>
@@ -213,11 +215,13 @@ public class Controller
             Set(_state with { AwayLocked = away });
     });
 
+    /// <summary>Adds a session, dropping the oldest if there would be too many.</summary>
     /// <param name="s">The session, with its token already hashed.</param>
     public void AddSession(Session s) => Run(() =>
     {
         var now = Now;
-        Set(_state with { Sessions = [.. _state.Sessions.Where(x => x.ExpiresAt > now), s] });
+        var live = _state.Sessions.Where(x => x.ExpiresAt > now).TakeLast(MaxSessions - 1);
+        Set(_state with { Sessions = [.. live, s] });
     });
 
     public bool HasSession(string tokenHash)
