@@ -4,11 +4,14 @@
 const POLL_EVERY = 3000;
 const GIVE_UP_AFTER = 5000;
 const OLD_NEWS_AFTER = 10_000;
+const TOO_LATE_AFTER = 10_000;
+const STRAY_FOR = 700;
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 const UNREACHABLE = "Can't reach the PC. It may be off or asleep.";
-const NO_ANSWER = "the PC didn't answer, so this may not have happened. Check what the page shows, then try again.";
+const NO_ANSWER = 'no answer from the PC. Check, then try again.';
 const LOCK_NO_ANSWER = 'The PC may not be locked. Try again.';
+const TOO_LATE = 'not sent, because it had waited too long. Try again.';
 const PIN_NO_ANSWER = "The PC didn't answer, so the PIN may or may not have changed.";
 const PIN_IN_DOUBT = 'The PIN may have changed. Try the new one first, then the old one.';
 const FAILED = 'Something went wrong. Try again.';
@@ -127,13 +130,15 @@ let unlocking = null;           // Settles when the unlock now on its way has be
 let lockPresses = 0;
 let lockPressedAt = -Infinity;
 let locksOnTheirWay = 0;
+let lockInDoubt = false;        // Locking again came too late to send, so the next state tells if it is needed.
 
 /**
  * Asks the PC to do something, one thing at a time and in the order pressed, then shows its new state.
  * Returns whether the PC did it, which it also did if it could only not save it, and whether it answered.
  * @param key Which failure this replaces, and clears if it succeeds.
  * @param name What to call it if it fails.
- * @param yields Whether pressing a lock button afterwards overrules it.
+ * @param yields Whether pressing a lock button afterwards overrules it. It is also not sent if it had to wait
+ *     too long, as a phone that suspends the page may only wake it hours later.
  */
 async function act(button, { key, name, work, refused, done, noAnswer, yields = false }) {
     if (isBusy(button)) return { applied: false, answered: true };
@@ -143,12 +148,18 @@ async function act(button, { key, name, work, refused, done, noAnswer, yields = 
     stopPolling();
 
     const press = lockPresses;
+    const pressedAt = Date.now();
     const overruled = () => yields && press !== lockPresses;
-    const answer = queue.then(() => (overruled() ? NOT_SENT : work())).catch(() => null);
+    let tooLate = false;
+    const answer = queue.then(() => {
+        tooLate = yields && Date.now() - pressedAt > TOO_LATE_AFTER;
+        return overruled() || tooLate ? NOT_SENT : work();
+    }).catch(() => null);
     queue = answer;
     const reply = await answer;
     pending--;
 
+    if (tooLate && !overruled()) fail(key, `${brief(name)}: ${TOO_LATE}`);
     if (reply !== NOT_SENT && !overruled()) report(reply, { key, name, refused, done, noAnswer });
     if (!pending && view !== 'pin') await refresh();
     signOutNote = '';
@@ -158,11 +169,14 @@ async function act(button, { key, name, work, refused, done, noAnswer, yields = 
 
 /**
  * Locks at once, ahead of anything waiting. Unlocks and timers pressed earlier but not yet sent are
- * dropped. One already on its way might reach the PC after this, so then it locks again.
+ * dropped. One already on its way might reach the PC after this, so then it locks again, unless that is so
+ * much later that the parent may not want it any more.
  */
 async function lock() {
     const press = ++lockPresses;
     lockPressedAt = performance.now();
+    const pressedAt = Date.now();
+    lockInDoubt = false;
     if (locksOnTheirWay++ === 0) setBusy($('lock'), true);
     setNews('');
     pending++;
@@ -171,14 +185,17 @@ async function lock() {
     const send = () => request('POST', '/api/lock').catch(() => null);
     const sent = send();
     const earlier = unlocking;
-    const answer = earlier ? Promise.all([sent, earlier]).then(send) : sent;
+    const answer = earlier ? Promise.all([sent, earlier])
+        .then(() => (Date.now() - pressedAt > TOO_LATE_AFTER ? NOT_SENT : send())) : sent;
     // Whatever is pressed next waits for it.
     queue = Promise.all([queue, answer]);
     const reply = await answer;
     pending--;
 
     // Only the newest press has anything to tell.
-    if (press === lockPresses) {
+    if (press === lockPresses && reply === NOT_SENT) {
+        lockInDoubt = true;
+    } else if (press === lockPresses) {
         const partly = earlier !== null && (await sent)?.ok;
         report(reply, { key: 'lock', name: 'LOCK NOW', noAnswer: LOCK_NO_ANSWER, partly });
     }
@@ -187,10 +204,13 @@ async function lock() {
     if (--locksOnTheirWay === 0) setBusy($('lock'), false);
 }
 
+/** Messages must stay short, and an app may be called anything. */
+const brief = name => (name.length > 24 ? `${name.slice(0, 23)}…` : name);
+
 function report(reply, { key, name, refused, done, noAnswer, partly = false }) {
     if (reply === null) {
         if (key === 'pin') pinInDoubt = true;
-        fail(key, noAnswer ?? `${name}: ${NO_ANSWER}`, { unanswered: true });
+        fail(key, noAnswer ?? `${brief(name)}: ${NO_ANSWER}`, { unanswered: true });
     } else if (reply.ok) {
         if (key === 'pin') pinInDoubt = false;
         clearFailure(key);
@@ -203,59 +223,69 @@ function report(reply, { key, name, refused, done, noAnswer, partly = false }) {
     } else if (reply.data?.pausedUntil) {
         fail(key, pausedText(reply.data));
     } else {
-        fail(key, `${name}: ${reply.data?.error ?? FAILED}`);
+        fail(key, `${brief(name)}: ${reply.data?.error ?? FAILED}`);
     }
 }
 
-// ---- Messages near the top ----
+// ---- Messages at the bottom of the window ----
 
 const GOOD_NEWS_FOR = 6000;
 
-const failures = new Map();     // What failed, by action. Each stays until dismissed or until that action works.
+// What failed, by action, newest last. Each stays until dismissed or until that action works.
+const failures = new Map();
+const failureBoxes = new Map();
 let newsTimer = 0;
 
-/** Changes the failures shown, without moving the rest of the page under a finger. */
-function changeFailures(change) {
-    const main = document.querySelector('main');
-    const before = main.getBoundingClientRect().top;
-    change();
-    const moved = main.getBoundingClientRect().top - before;
-    if (moved) window.scrollBy(0, moved);
-}
-
-function failureBox(text, className, dismiss) {
-    const box = make('div', { className }, make('p', {}, text));
-    if (dismiss) box.append(make('button', { type: 'button', onclick: dismiss }, 'OK'));
-    $('notice').append(box);
+function failureBox(key, text, more) {
+    const box = make('div', { className: key === 'lock' ? 'not-locked' : '' },
+        make('p', {}, text, ...(more ? [' ', make('span', {}, `(+${more} more)`)] : [])));
+    if (key !== 'offline') {
+        const shownAt = performance.now();
+        box.append(make('button', {
+            type: 'button',
+            // It may have come up under a finger that was after something else.
+            onclick: () => { if (performance.now() - shownAt >= STRAY_FOR) clearFailure(key); },
+        }, 'OK'));
+    }
     return box;
 }
 
+/**
+ * Shows a failed lock, and one line for everything else: that the PC can't be reached, or the newest failure.
+ * They must stay this short, as nothing may cover the status or LOCK NOW on a small phone.
+ * @param again Which failure to put in a new box even if it says the same, so that it is announced again.
+ */
+function showFailures(again = null) {
+    const others = [...failures.keys()].filter(key => key !== 'lock').reverse();
+    const rows = failures.has('lock') ? [['lock', failures.get('lock').text, 0]] : [];
+    // The PIN screen says it itself.
+    if (offline && view !== 'pin') rows.push(['offline', UNREACHABLE, others.length]);
+    else if (others.length) rows.push([others[0], failures.get(others[0]).text, others.length - 1]);
+
+    const kept = new Map(failureBoxes);
+    failureBoxes.clear();
+    for (const [key, text, more] of rows) {
+        const old = kept.get(key);
+        const row = old?.text === text && old.more === more && key !== again ? old
+            : { text, more, box: failureBox(key, text, more) };
+        failureBoxes.set(key, row);
+        if (row === old) kept.delete(key);
+    }
+    for (const { box } of kept.values()) box.remove();
+    for (const [key, { box }] of failureBoxes)
+        if (!box.isConnected)
+            if (key === 'lock') $('notice').prepend(box);
+            else $('notice').append(box);
+}
+
 function fail(key, text, { unanswered = false } = {}) {
-    changeFailures(() => {
-        // A new box each time, so that failing again is announced again.
-        failures.get(key)?.box.remove();
-        const box = failureBox(text, key === 'lock' ? 'not-locked' : '', () => clearFailure(key));
-        failures.set(key, { unanswered, box });
-    });
+    failures.delete(key);
+    failures.set(key, { text, unanswered });
+    showFailures(key);
 }
 
 function clearFailure(key) {
-    if (!failures.has(key)) return;
-    changeFailures(() => failures.get(key).box.remove());
-    failures.delete(key);
-}
-
-let offlineBox = null;
-
-function showOffline() {
-    if (offline === (offlineBox !== null)) return;
-    changeFailures(() => {
-        if (offline) offlineBox = failureBox(UNREACHABLE, 'offline');
-        else {
-            offlineBox.remove();
-            offlineBox = null;
-        }
-    });
+    if (failures.delete(key)) showFailures();
 }
 
 function setNews(text) {
@@ -382,6 +412,7 @@ function describe(s) {
 
 function setView(next) {
     view = next;
+    showFailures();
     $('status').hidden = view === 'pin';
     $('sign-in').hidden = view !== 'pin';
     $('lock-controls').hidden = $('other-controls').hidden = view !== 'control';
@@ -404,7 +435,7 @@ function setAvailable(next) {
         if (document.activeElement === document.body && focusedBefore) refocus(focusedBefore);
         focusedBefore = null;
     }
-    showOffline();
+    showFailures();
 }
 
 function hideOldNews() {
@@ -420,7 +451,10 @@ function hideOldNews() {
 function showUnreachable() {
     setAvailable({ offline: true, checking: false });
     setText($('link'), 'Not connected');
-    if (view === 'pin') return;
+    if (view === 'pin') {
+        setText($('pin-message'), UNREACHABLE);
+        return;
+    }
     $('pc').dataset.look = 'waiting';
     setText($('headline'), 'No answer');
     setText($('detail'), 'This page keeps trying.');
@@ -434,7 +468,10 @@ function showSignIn() {
     stopPolling();
     setAvailable({ offline: false, checking: false });
     setText($('link'), '');
-    if (view === 'pin') return;
+    if (view === 'pin') {
+        if ($('pin-message').textContent === UNREACHABLE) setText($('pin-message'), pinInDoubt ? PIN_IN_DOUBT : '');
+        return;
+    }
     closeQuestion();
     setNews('');
     clearFailure('pin');
@@ -458,6 +495,11 @@ function show(next) {
     setAvailable({ offline: false, checking: false });
     // The answer to LOCK NOW was lost, but the PC did get it.
     if (failures.get('lock')?.unanswered && state.reason === 'lockNow') clearFailure('lock');
+    if (lockInDoubt) {
+        lockInDoubt = false;
+        if (state.locked) clearFailure('lock');
+        else fail('lock', LOCK_NO_ANSWER);
+    }
     setText($('link'), 'Online');
 
     const [headline, detail] = describe(state);
@@ -570,7 +612,7 @@ function showLockControls() {
  * Whether a tap may be the second of two on a button that is no longer there. Only for buttons that
  * unlock or set the timer: a tap on a lock button always counts.
  */
-const mayBeStray = () => performance.now() - Math.max(movedAt, lockPressedAt) < 700;
+const mayBeStray = () => performance.now() - Math.max(movedAt, lockPressedAt) < STRAY_FOR;
 
 $('lock').addEventListener('click', lock);
 for (const button of $('unlock-box').querySelectorAll('button'))
@@ -582,6 +624,7 @@ for (const button of $('unlock-box').querySelectorAll('button'))
             name: 'Unlock',
             yields: true,
             work: () => {
+                lockInDoubt = false;
                 const answer = request('POST', '/api/unlock', { minutes });
                 const settled = answer.catch(() => {}).then(() => {
                     if (unlocking === settled) unlocking = null;
@@ -766,6 +809,8 @@ $('add').addEventListener('submit', async event => {
         done: 'The app is now blocked.',
     });
     if (applied) openPanel($('add-open'), $('add'), false);
+    // Not a field: a phone's keyboard would cover the message.
+    else if (view === 'control') $('add-save').focus({ preventScroll: true });
 });
 
 // ---- Breaks ----
@@ -773,6 +818,8 @@ $('add').addEventListener('submit', async event => {
 const byTime = (a, b) => (a.start + a.end < b.start + b.end ? -1 : a.start + a.end > b.start + b.end ? 1 : 0);
 const breaksOn = (breaks, day) => breaks.filter(b => b.day === day).sort(byTime)
     .map(({ start, end }) => ({ start, end }));
+/** The breaks on each of some days. */
+const breaksByDay = (breaks, days) => Object.fromEntries(days.map(day => [day, breaksOn(breaks, day)]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const dayRows = new Map(DAYS.map(day => {
@@ -785,14 +832,16 @@ const dayRows = new Map(DAYS.map(day => {
 
 /**
  * The day being edited. Polls never touch its rows.
- * before: its breaks when editing started. warnedOf: its breaks when last told that another device changed them.
+ * before: its breaks when editing started, and those of each day to copy to when it was ticked, by day.
+ * warnedOf: the same, when last told that another device changed them.
  * saving: a save is on its way. unanswered: what was sent in a save that got no answer, as { days, breaks }.
  */
 let draft = null;
 
 const draftBreaks = () => draft.rows.map(row => ({ start: row.start.value, end: row.end.value }));
 const copyDays = () => [...$('copy-days').querySelectorAll('input:checked')].map(box => box.value);
-const isEdited = () => draft !== null && (!same(draftBreaks(), draft.before) || copyDays().length > 0);
+const editedDays = () => [draft.day, ...copyDays()];
+const isEdited = () => draft !== null && (!same(draftBreaks(), draft.before[draft.day]) || copyDays().length > 0);
 
 function showBreaks() {
     for (const [day, row] of dayRows) {
@@ -803,13 +852,20 @@ function showBreaks() {
     if (!draft || draft.saving || closeIfSaved()) return;
 
     const now = breaksOn(state.breaks, draft.day);
-    if (!same(now, draft.before) && !isEdited()) fillEditor(now);
-    if (same(now, draft.before)) setText($('editor-changed'), '');
-    else warnOfChange(now);
+    if (!same(now, draft.before[draft.day]) && !isEdited()) fillEditor(now);
+    showChange();
 }
 
-function warnOfChange(now) {
-    draft.warnedOf = now;
+function showChange() {
+    if (changedSince(state.breaks, draft.before)) warnOfChange(state.breaks);
+    else setText($('editor-changed'), '');
+}
+
+/** Whether any day that would be saved has other breaks than these. */
+const changedSince = (breaks, known) => editedDays().some(day => !same(breaksOn(breaks, day), known[day]));
+
+function warnOfChange(breaks) {
+    draft.warnedOf = breaksByDay(breaks, editedDays());
     setText($('editor-changed'),
         'These breaks were changed on another device. Saving replaces them with the ones here.');
 }
@@ -850,10 +906,11 @@ function restoreDraft() {
         // Nothing usable was kept.
     }
     if (!kept || !dayRows.has(kept.day)) return;
-    startEditor(kept.day, kept.before, kept.breaks);
+    startEditor(kept.day, kept.breaks);
+    draft.before = kept.before;
     for (const box of $('copy-days').querySelectorAll('input')) box.checked = kept.copy.includes(box.value);
     // If it was saved after all, there is nothing to restore.
-    draft.unanswered = { days: [kept.day, ...copyDays()], breaks: draftBreaks().sort(byTime) };
+    draft.unanswered = { days: editedDays(), breaks: draftBreaks().sort(byTime) };
     if (closeIfSaved()) return;
     $('editor-restored').hidden = false;
     setNews(`Your unsaved breaks for ${kept.day} are still here.`);
@@ -905,8 +962,8 @@ function showNote(row, error = '') {
         else input.removeAttribute('aria-invalid');
 }
 
-function fillEditor(breaks, before = breaks) {
-    draft.before = before;
+function fillEditor(breaks) {
+    draft.before[draft.day] = breaks;
     draft.rows = [];
     $('editor-breaks').replaceChildren();
     $('editor-empty').hidden = false;
@@ -920,14 +977,14 @@ const discard = () => ask({
     no: 'Keep editing',
 });
 
-function startEditor(day, before, breaks) {
-    draft = { day, before, rows: [], warnedOf: null, saving: false, unanswered: null };
+function startEditor(day, breaks) {
+    draft = { day, before: {}, rows: [], warnedOf: {}, saving: false, unanswered: null };
     $('editor-title').textContent = `Breaks on ${day}`;
     $('editor-changed').textContent = '';
     $('editor-restored').hidden = true;
     $('copy-days').replaceChildren(...DAYS.filter(other => other !== day).map(other =>
         make('label', {}, make('input', { type: 'checkbox', value: other }), other)));
-    fillEditor(breaks, before);
+    fillEditor(breaks);
 
     const row = dayRows.get(day);
     row.element.append($('editor'));
@@ -938,8 +995,7 @@ function startEditor(day, before, breaks) {
 async function openEditor(day) {
     if (draft?.saving || (isEdited() && !await discard())) return;
     closeEditor();
-    const breaks = breaksOn(state.breaks, day);
-    startEditor(day, breaks, breaks);
+    startEditor(day, breaksOn(state.breaks, day));
     (draft.rows[0]?.start ?? $('editor-add')).focus({ preventScroll: true });
     $('editor').scrollIntoView({ block: 'nearest' });
 }
@@ -954,6 +1010,12 @@ function closeEditor() {
     if (view === 'control') edit.focus({ preventScroll: true });
 }
 
+$('copy-days').addEventListener('input', ({ target }) => {
+    // What the page shows for that day now is what the parent agrees to replace.
+    if (target.checked) draft.before[target.value] = breaksOn(state.breaks, target.value);
+    else delete draft.before[target.value];
+    showChange();
+});
 // Typing a time and ticking a day both end up here.
 $('editor').addEventListener('input', keepDraft);
 $('editor-add').addEventListener('click', () => {
@@ -980,7 +1042,7 @@ $('editor').addEventListener('submit', async event => {
         return;
     }
 
-    const days = [draft.day, ...copyDays()];
+    const days = editedDays();
     const breaks = draftBreaks().sort(byTime);
     const editing = draft;
     draft.saving = true;
@@ -995,13 +1057,13 @@ $('editor').addEventListener('submit', async event => {
             // All the days are sent together, so start from what the other days are now.
             const now = await request('GET', '/api/state');
             if (!now.ok) return now;
-            const there = breaksOn(now.data.breaks, editing.day);
-            if (!same(there, editing.before) && !same(there, editing.warnedOf)) {
+            const { breaks: there } = now.data;
+            if (changedSince(there, editing.before) && changedSince(there, editing.warnedOf)) {
                 stopped = true;
                 warnOfChange(there);
                 return NOT_SENT;
             }
-            const all = [...now.data.breaks.filter(b => !days.includes(b.day)),
+            const all = [...there.filter(b => !days.includes(b.day)),
                 ...days.flatMap(day => breaks.map(b => ({ day, ...b })))];
             all.sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || byTime(a, b));
             return request('PUT', '/api/breaks', all);
@@ -1066,7 +1128,7 @@ $('change').addEventListener('submit', async event => {
         noAnswer: PIN_NO_ANSWER,
     });
     if (applied) closeChange();
-    else if (view === 'control') $('pin-current').select();
+    else if (view === 'control') $('change-save').focus({ preventScroll: true });
 });
 
 refresh();

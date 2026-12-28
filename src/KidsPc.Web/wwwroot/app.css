@@ -52,12 +52,12 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-/* The page keeps itself still when messages come and go, so the browser must not do it as well. */
-html { overflow-anchor: none; scroll-padding-top: 5.5rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* The space at the bottom is for the messages there. */
+html { scroll-padding-block: 1rem 11rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
     margin: 0 auto;
-    padding: 0 max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
+    padding: 0 max(1rem, env(safe-area-inset-right)) 11rem max(1rem, env(safe-area-inset-left));
     max-width: 66rem;
     background: var(--page);
     color: var(--ink);
@@ -155,26 +155,38 @@ header { display: flex; align-items: baseline; justify-content: space-between; p
 h1 { font-size: 1.25rem; }
 #link { color: var(--quiet); font-size: .9375rem; }
 
-#messages { position: sticky; top: .5rem; z-index: 1; }
-#notice { display: grid; max-height: 60vh; overflow-y: auto; }
+/*
+ * Messages are at the bottom of the window. LOCK NOW is never further down than it is before scrolling, so there
+ * they cannot cover it or the status, and they take no room in the page, so nothing moves when they come and go.
+ */
+#messages {
+    position: fixed;
+    z-index: 1;
+    bottom: max(.5rem, env(safe-area-inset-bottom));
+    left: max(1rem, env(safe-area-inset-left));
+    right: max(1rem, env(safe-area-inset-right));
+}
 #notice > div, #news > p {
     display: flex;
     align-items: center;
-    gap: .75rem;
-    margin-bottom: .75rem;
-    padding: .6rem .6rem .6rem 1rem;
+    gap: .6rem;
+    margin-top: .4rem;
+    padding: .3rem .3rem .3rem .75rem;
     border: 2px solid var(--bad);
     border-radius: .6rem;
     background: var(--bad-back);
+    font-size: .9375rem;
     font-weight: 600;
+    line-height: 1.3;
 }
-#notice > .offline { order: -2; }
-#notice > .not-locked { order: -1; background: var(--bad); color: var(--page); font-size: 1.1875rem; }
-#notice p { flex: 1; }
-#notice button { padding-block: .25rem; }
-/* Goes away by itself, so it must not move the page. */
-#news { position: absolute; top: 100%; inset-inline: 0; }
-#news > p { min-height: 4rem; border-color: var(--open); background: var(--good-back); }
+#notice p { flex: 1; max-height: 5.2em; overflow-y: auto; }
+#notice span { white-space: nowrap; }
+#notice button { flex: none; padding-block: .25rem; }
+#notice > div:not(:has(button)) { padding-block: .6rem; }
+#notice > .not-locked { background: var(--bad); color: var(--page); font-size: 1.125rem; }
+#news > p { padding-block: .75rem; border-color: var(--open); background: var(--good-back); }
+/* There is only room for the failures. Screen readers are still told, and the page shows what was done. */
+#notice:not(:empty) + #news { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* The PC */
 
@@ -338,6 +350,24 @@ dialog .main { --words: var(--on-lock); border-color: var(--lock); background: v
     header { padding-block: 1.5rem 1.25rem; }
     .first { position: sticky; top: 1rem; }
     .rest { margin-top: 0; }
+    body:has([data-signed-in]) #messages {
+        --side: max(1rem, 50% - 32rem);
+        left: calc(var(--side) + 27rem);
+        right: var(--side);
+    }
+}
+
+/* A phone on its side: two columns, with the messages in the one without LOCK NOW. */
+@media (min-width: 36rem) and (max-width: 49.99rem) and (max-height: 33rem) {
+    main[data-signed-in] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
+    .rest { margin-top: 0; }
+    body:has([data-signed-in]) #messages { left: calc(50% + .75rem); }
+}
+
+/* A small window, or a small phone with the browser's bars showing. */
+@media (max-height: 33rem) {
+    .screen { min-height: 8rem; padding-block: .5rem; }
+    .stand { display: none; }
 }
 
 @media (hover: hover) {

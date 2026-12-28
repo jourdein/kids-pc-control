@@ -62,6 +62,7 @@ class FakeElement {
             }
         this.nodes.splice(index, 0, ...added);
     }
+    prepend(...added) { this.insert(0, added); }
     append(...added) { this.insert(this.nodes.length, added); }
     replaceChildren(...added) {
         for (const child of this.children) child.remove();
@@ -99,15 +100,36 @@ class FakeElement {
     addEventListener(name, listener) {
         this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
     }
-    send(name) {
-        const event = { target: this, preventDefault() {} };
+    /** Only input goes up to the elements around it, as nothing else is listened for there. */
+    send(name, event = { target: this, preventDefault() {} }) {
         this[`on${name}`]?.(event);
         for (const listener of this.listeners.get(name) ?? []) listener(event);
+        if (name === 'input') this.parent?.send(name, event);
+    }
+    enter(value) {
+        this.value = value;
+        this.send('input');
+    }
+    reset() { for (const input of this.querySelectorAll('input')) input.value = ''; }
+    showModal() { this.open = true; }
+    close(value) {
+        this.open = false;
+        this.returnValue = value;
+        this.send('close');
     }
     /** Does nothing on a button that cannot be pressed, and says whether it could be. */
     click() {
         if (!this.getClientRects().length || this.up(e => e.disabled || e.inert)) return false;
         this.send('click');
+        if (this.type === 'checkbox') {
+            this.checked = !this.checked;
+            this.send('input');
+        }
+        const around = tag => { let e = this; while (e && e.tag !== tag) e = e.parent; return e; };
+        if (this.type === 'submit') {
+            if (around('dialog')) around('dialog').close(this.value);
+            else around('form').send('submit');
+        }
         return true;
     }
 }
@@ -142,8 +164,8 @@ export const lockedByYou = { ...open, locked: true, reason: 'lockNow' };
 
 let loaded = 0;
 
-/** Opens the page, signed in. */
-export async function openPage(state = open) {
+/** Opens the page, signed in. Pass on `stored` to open it again in the same tab. */
+export async function openPage(state = open, stored = new Map()) {
     mock.timers.reset();
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 28, 2) });
 
@@ -158,7 +180,6 @@ export async function openPage(state = open) {
         createElement: tag => new FakeElement(tag),
         addEventListener: (name, listener) => listeners.set(name, listener),
     };
-    const stored = new Map();
     globalThis.sessionStorage = {
         getItem: key => stored.get(key) ?? null,
         setItem: (key, value) => stored.set(key, value),
@@ -169,29 +190,36 @@ export async function openPage(state = open) {
     Object.defineProperty(globalThis, 'performance', { value: { now: () => Date.now() }, configurable: true });
 
     // Requests in the order sent. The state is answered at once unless held; the rest wait for the test.
-    const pc = { state, held: false, requests: [] };
-    globalThis.fetch = (path, { method }) => new Promise((resolve, reject) => {
+    const pc = { state, held: false, signedIn: true, requests: [] };
+    globalThis.fetch = (path, { method, body }) => new Promise((resolve, reject) => {
         const answer = (status, data) => resolve({
             ok: status < 300, status, text: async () => (data ? JSON.stringify(data) : ''),
         });
         const name = `${method} ${path}`;
-        if (name === 'GET /api/state' && !pc.held) answer(200, { now: new Date().toISOString(), ...pc.state });
-        else pc.requests.push({ name, answer, lose: () => reject(new TypeError('No answer')) });
+        if (name === 'GET /api/state' && !pc.signedIn) answer(401);
+        else if (name === 'GET /api/state' && !pc.held) answer(200, { now: new Date().toISOString(), ...pc.state });
+        else pc.requests.push({ name, body: body && JSON.parse(body), answer, lose: () => reject(new TypeError('No answer')) });
     });
 
     // A new address each time gives each test its own copy of the script.
     await import(`data:text/javascript,${encodeURIComponent(`${script}\n// ${++loaded}`)}`);
     const page = {
         pc,
+        stored,
         find,
         text: id => find(id).textContent,
         shown: id => find(id).getClientRects().length > 0,
         press: id => find(id).click(),
         unlock: () => find('unlock-box').querySelector('button').click(),
+        /** The buttons and boxes in an element, by what they say. */
+        button: (id, words) => find(id).querySelectorAll('button').find(e => e.textContent === words),
+        box: (id, words) => find(id).querySelectorAll('label').find(e => e.textContent === words).querySelector('input'),
         sent: () => pc.requests.map(request => request.name),
         /** Lets everything that can happen now happen. */
         settle: async () => { for (let i = 0; i < 20; i++) await new Promise(done => setImmediate(done)); },
         wait: async ms => { mock.timers.tick(ms); await page.settle(); },
+        /** The phone suspends the page: time passes, but nothing in the page runs. */
+        suspend: ms => mock.timers.setTime(Date.now() + ms),
         setHidden: async hidden => {
             document.hidden = hidden;
             listeners.get('visibilitychange')();

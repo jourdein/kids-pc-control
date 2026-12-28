@@ -23,12 +23,15 @@ test('an unlock tap just after LOCK NOW, or just after the page changed, is igno
     const page = await openPage({ ...open, locked: true, reason: 'break' });
     page.press('lock');
     page.unlock();
+    // Answered at once, and without the buttons changing places, so only the press itself can stop the unlock.
+    page.pc.requests[0].answer(204);
+    await page.wait(699);
+    page.unlock();
     await page.settle();
     assert.deepEqual(page.sent(), [LOCK]);
 
     page.pc.state = lockedByYou;
-    page.pc.requests[0].answer(204);
-    await page.wait(700);
+    await page.wait(3000);
     page.unlock();
     await page.settle();
     assert.deepEqual(page.sent(), [LOCK, UNLOCK]);
@@ -72,10 +75,14 @@ test('a failure can be dismissed, and does not hide another', async () => {
     await page.settle();
     page.pc.requests[1].lose();
     await page.settle();
-    assert.match(page.text('notice'), /Internet: This could not be saved\./);
-    assert.match(page.text('notice'), /The PC may not be locked/);
+    assert.match(page.text('notice'), /The PC may not be locked.*Internet: This could not be saved\./);
+    const [, ok] = page.find('notice').querySelectorAll('button');
 
-    page.find('notice').querySelector('button').click();
+    // It may have come up under a finger.
+    ok.click();
+    assert.match(page.text('notice'), /Internet/);
+    await page.wait(700);
+    ok.click();
 
     assert.doesNotMatch(page.text('notice'), /Internet/);
     assert.match(page.text('notice'), /The PC may not be locked/);
@@ -162,4 +169,83 @@ test('an unlock pressed after LOCK NOW waits for it', async () => {
     page.pc.requests[0].answer(204);
     await page.settle();
     assert.deepEqual(page.sent(), [LOCK, UNLOCK]);
+});
+
+test('an unlock pressed after LOCK NOW also waits for the lock that is sent again', async () => {
+    const page = await openPage();
+    page.unlock();
+    await page.settle();
+    page.press('lock');
+    await page.wait(700);
+    page.find('unlock-next').click();
+    page.pc.requests[1].answer(204);
+    page.pc.requests[0].answer(204);
+    await page.settle();
+    assert.deepEqual(page.sent(), [UNLOCK, LOCK, LOCK]);
+    page.pc.requests[2].answer(204);
+    await page.settle();
+    assert.deepEqual(page.sent(), [UNLOCK, LOCK, LOCK, UNLOCK]);
+});
+
+test('LOCK NOW drops a timer that is still waiting', async () => {
+    const page = await openPage();
+    page.press('internet');
+    page.find('timer-times').querySelector('button').click();
+    await page.settle();
+    page.press('lock');
+    for (const request of page.pc.requests) request.answer(204);
+    await page.settle();
+    assert.deepEqual(page.sent(), ['PUT /api/internet', LOCK]);
+    assert.equal(page.text('notice'), '');
+});
+
+for (const [name, press] of [
+    ['Unlock', page => page.unlock()],
+    ['Timer', page => page.find('timer-times').querySelector('button').click()],
+])
+    test(`${name} is not sent if the phone suspended the page while it waited`, async () => {
+        const page = await openPage();
+        page.press('internet');
+        press(page);
+        await page.settle();
+        page.suspend(3 * 3_600_000);
+        page.pc.requests[0].lose();
+        await page.settle();
+        assert.deepEqual(page.sent(), ['PUT /api/internet']);
+        assert.match(page.text('notice'), new RegExp(`${name}: not sent`));
+    });
+
+for (const [now, state] of [['open', open], ['locked', lockedByYou]])
+    test(`the second lock is not sent hours later, and the page tells if the PC is ${now}`, async () => {
+        const page = await openPage();
+        page.unlock();
+        await page.settle();
+        page.press('lock');
+        page.pc.requests[1].answer(204);
+        await page.settle();
+        page.suspend(3 * 3_600_000);
+        page.pc.state = state;
+        page.pc.requests[0].lose();
+        await page.settle();
+        assert.deepEqual(page.sent(), [UNLOCK, LOCK]);
+        assert.equal(/The PC may not be locked/.test(page.text('notice')), now === 'open');
+    });
+
+test('failures take one line for the lock and one for the rest, and none is lost', async () => {
+    const page = await openPage({ ...open, apps: [{ id: 'a', name: 'A very long name for a game', blocked: true, processNames: [] }] });
+    page.press('internet');
+    page.find('apps').querySelector('button').click();
+    page.press('lock');
+    await page.settle();
+    page.pc.requests[1].lose();
+    page.pc.requests[0].lose();
+    await page.settle();
+    page.pc.requests[2].lose();
+    await page.settle();
+    const rows = () => page.find('notice').children.map(row => row.querySelector('p').textContent);
+    assert.deepEqual(rows(), ['The PC may not be locked. Try again.',
+        'A very long name for a …: no answer from the PC. Check, then try again. (+1 more)']);
+    await page.wait(700);
+    page.find('notice').querySelectorAll('button')[1].click();
+    assert.match(rows()[1], /^Internet: no answer/);
 });
