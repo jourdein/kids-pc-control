@@ -70,4 +70,14 @@ public class HomeMonitorTests
 
         Assert.True(monitor.Observe(false, false, At(300))); // 30 seconds after 270
     }
+
+    [Fact]
+    public void ClockMovingBackRestartsTheFiveMinutes()
+    {
+        var monitor = new HomeMonitor();
+        Away(monitor, 1000, 1290);
+        Away(monitor, 0, 300);
+
+        Assert.True(monitor.Observe(false, false, At(300)));
+    }
 }

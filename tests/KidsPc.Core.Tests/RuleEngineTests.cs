@@ -144,6 +144,22 @@ public class RuleEngineTests
     }
 
     [Fact]
+    public void BreakWhileAwayHasNoEnd() =>
+        Assert.Equal(Locked(LockReason.Break),
+            RuleEngine.Evaluate(Monday, Idle with { AwayLocked = true }, At(Mon, 13, 30)));
+
+    [Fact]
+    public void BreakWithATimerDueByItsEndHasNoEnd()
+    {
+        Assert.Equal(Locked(LockReason.Break),
+            RuleEngine.Evaluate(Monday, Idle with { TimerAt = At(Mon, 14) }, At(Mon, 13, 30)));
+        Assert.Equal(Locked(LockReason.Break),
+            RuleEngine.Evaluate(Monday, Idle with { TimerAt = At(Mon, 15) }, At(Mon, 13, 30)));
+        Assert.Equal(Locked(LockReason.Break, At(Mon, 15)),
+            RuleEngine.Evaluate(Monday, Idle with { TimerAt = At(Mon, 15, 1) }, At(Mon, 13, 30)));
+    }
+
+    [Fact]
     public void UnlockNeedsTheUnlockActionAndAnEnd()
     {
         var lockNow = UnlockedUntil(At(Mon, 14)) with { Action = ActionKind.LockNow };
@@ -205,6 +221,11 @@ public class RuleEngineTests
         Assert.Null(Within5(c, At(Mon, 12, 56)));
         Assert.Equal(At(Mon, 13, 30), Within5(c, At(Mon, 13, 26)));
     }
+
+    [Fact]
+    public void WarnsBeforeAnUnlockEndsWhileAway() =>
+        Assert.Equal(At(Mon, 11),
+            Within5(UnlockedUntil(At(Mon, 11)) with { AwayLocked = true }, At(Mon, 10, 56)));
 
     [Fact]
     public void NoWarningWhenUnlockEndsOutsideABreak() =>

@@ -13,7 +13,11 @@ public static class RuleEngine
             return new(true, LockReason.LockNow, null);
         foreach (var block in BreakSchedule.Blocks(s, now))
             if (block.Start <= now && now < block.End)
-                return new(true, LockReason.Break, BreakSchedule.NeverEnds(block, now) ? null : block.End);
+            {
+                // No end time to show if the PC will still be locked when the break is over.
+                var staysLocked = BreakSchedule.NeverEnds(block, now) || c.AwayLocked || c.TimerAt <= block.End;
+                return new(true, LockReason.Break, staysLocked ? null : block.End);
+            }
         return c.AwayLocked
             ? new(true, LockReason.Away, null)
             : new(false, LockReason.None, null);

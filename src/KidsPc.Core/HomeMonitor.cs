@@ -20,7 +20,7 @@ public class HomeMonitor
             return false;
         }
 
-        if (_awaySince is null || now - _lastSeen > LongestGap)
+        if (_awaySince is null || now < _lastSeen || now - _lastSeen > LongestGap)
             _awaySince = now;
         _lastSeen = now;
 
