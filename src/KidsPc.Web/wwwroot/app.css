@@ -100,7 +100,8 @@ button {
     cursor: pointer;
     touch-action: manipulation;
 }
-button:active { translate: 0 1px; }
+/* Must not move or resize: a tap on the edge would end outside the button and be lost. */
+button:active { filter: brightness(.88); }
 
 .main, #sign-in-button { --words: var(--on-open); border-color: var(--open); background: var(--open); }
 
@@ -376,7 +377,6 @@ dialog .main { --words: var(--on-lock); border-color: var(--lock); background: v
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; }
-    button:active { translate: none; }
 }
 
 @media (forced-colors: active) {
