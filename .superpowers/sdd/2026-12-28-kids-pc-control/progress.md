@@ -83,3 +83,4 @@ STOPPED before Task 6: waiting for the user's Windows trial result and page feed
 Task 5: complete (commits 87a91b3..8c0e148). User approved the control page as it is on 2026-12-29, no changes. Only the Windows trial result is still needed before Task 6.
 Added on request after Task 5: version 0.1.0 (Directory.Build.props, shown at the bottom of the page), CHANGELOG.md, CLAUDE.md, private GitHub repo jourdein/kids-pc-control (3f0d138, 0a14b88). Controller-made; include in the final whole-branch review.
 Ruling: this file is tracked in git although its folder is ignored (added with -f), so commit it whenever it changes — the user asked for the notes to be in the repo.
+The user asked for v0.1.0 as a pre-release and for the repo to be public (2026-12-29). The trial zip was rebuilt with PathMap, so no Mac folder names are in it.

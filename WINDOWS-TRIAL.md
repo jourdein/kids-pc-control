@@ -3,7 +3,7 @@
 Use a 64-bit Intel/AMD Windows 11 PC. Save open work and close games first.
 
 ## Set up
-1. Copy `KidsPc-trial.zip` to the PC and extract it to `C:\KidsPcTrial`. `KidsPc.Cover.exe` should be directly inside.
+1. Download `KidsPc-trial.zip` from https://github.com/jourdein/kids-pc-control/releases/tag/v0.1.0 and extract it to `C:\KidsPcTrial`. `KidsPc.Cover.exe` should be directly inside.
 2. Download PsTools from Microsoft: https://learn.microsoft.com/sysinternals/downloads/psexec
    Copy `PsExec64.exe` from it into `C:\KidsPcTrial`.
 

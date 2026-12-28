@@ -2,6 +2,8 @@
   <PropertyGroup>
     <!-- The only place the version is set. The control page shows it. -->
     <Version>0.1.0</Version>
+    <!-- Keeps this computer's folder names out of the programs. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

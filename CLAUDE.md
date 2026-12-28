@@ -38,4 +38,5 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 - LOCK NOW always goes through: never delay it, queue it, cover it or make it move when pressed.
 - The parent must never be locked out for good, and a failed save must not stop a lock.
 - The page is reached by IP address only, with no `.local` name. Android is out of scope.
+- The GitHub repo is public: commit no passwords, real addresses or personal details.
 - The version is set only in `Directory.Build.props`. Add each change to `CHANGELOG.md`.
