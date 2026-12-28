@@ -10,8 +10,9 @@ using Microsoft.Extensions.Logging;
 
 // Runs the control page on the Mac, over made-up settings, to try it in a browser. Never shipped.
 const string pin = "123456";
-const int httpsPort = 8443;
-const int httpPort = 8444;
+// Other ports may be given, to run a second copy: KidsPc.DevHost 9443 9444
+var httpsPort = args.Length > 0 ? int.Parse(args[0]) : 8443;
+var httpPort = args.Length > 1 ? int.Parse(args[1]) : 8444;
 
 var folder = Directory.CreateTempSubdirectory("kidspc-devhost-").FullName;
 try

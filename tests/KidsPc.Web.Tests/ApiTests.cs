@@ -231,6 +231,21 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CancellingATimerThatHasLockedThePcIsRefused()
+    {
+        var cookie = await _pc.SignIn();
+        await _pc.Send(HttpMethod.Post, "/api/timer", new { minutes = 15 }, cookie);
+        _pc.Advance(15);
+
+        var response = await _pc.Send(HttpMethod.Delete, "/api/timer", cookie: cookie);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("The timer has already locked the PC.",
+            (await TestApp.Json(response)).GetProperty("error").GetString());
+        Assert.Equal("timer", (await _pc.State(cookie)).GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public async Task BreaksInternetAndAppsCanBeChanged()
     {
         var cookie = await _pc.SignIn();
@@ -397,8 +412,10 @@ public sealed class ApiTests : IAsyncLifetime
         var response = await _pc.Login();
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-        Assert.Equal(TestApp.Start.AddMinutes(5),
-            (await TestApp.Json(response)).GetProperty("pausedUntil").GetDateTimeOffset());
+        var body = await TestApp.Json(response);
+        Assert.Equal(TestApp.Start.AddMinutes(5), body.GetProperty("pausedUntil").GetDateTimeOffset());
+        Assert.Equal(TestApp.Start, body.GetProperty("now").GetDateTimeOffset());
+        Assert.Equal("Asia/Kuala_Lumpur", body.GetProperty("timeZone").GetString());
         Assert.False(response.Headers.Contains("Set-Cookie"));
     }
 

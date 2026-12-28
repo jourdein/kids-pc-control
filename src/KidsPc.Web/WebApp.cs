@@ -70,7 +70,9 @@ public static class WebApp
             c.LockIn(Body<TimerBody>(context).Minutes)
                 ? Results.NoContent()
                 : Error(StatusCodes.Status409Conflict, "The PC is already locked."));
-        api.MapDelete("/timer", () => Done(c.CancelTimer));
+        api.MapDelete("/timer", () => c.CancelTimer()
+            ? Results.NoContent()
+            : Error(StatusCodes.Status409Conflict, "The timer has already locked the PC."));
         api.MapPut("/breaks", (HttpContext context) =>
         {
             var breaks = Body<BreakBody[]>(context).Select(ToBreak).ToArray();
@@ -232,8 +234,14 @@ public static class WebApp
         return Results.NoContent();
     }
 
-    private static IResult Paused(Controller c, string source) => Results.Json(
-        new { pausedUntil = c.PausedUntil(source) ?? c.Now }, Json, statusCode: StatusCodes.Status429TooManyRequests);
+    // With the PC's time and zone, as someone who is not signed in cannot read them from the state.
+    private static IResult Paused(Controller c, string source)
+    {
+        var now = c.Now;
+        return Results.Json(
+            new { pausedUntil = c.PausedUntil(source) ?? now, now, timeZone = c.Settings.TimeZoneId },
+            Json, statusCode: StatusCodes.Status429TooManyRequests);
+    }
 
     private static IResult WrongPin() => Error(StatusCodes.Status401Unauthorized, "Wrong PIN.");
 

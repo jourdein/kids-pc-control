@@ -125,6 +125,23 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void CancellingATimerThatIsDueDoesNotUnlock()
+    {
+        var c = _pc.Install();
+        c.LockIn(15);
+        _pc.Advance(15);
+        var before = c.State;
+
+        Assert.False(c.CancelTimer());
+
+        Assert.Same(before, c.State);
+        Assert.Equal(new Decision(true, LockReason.Timer, null), c.Current);
+        c.Unlock(15);
+        Assert.True(c.CancelTimer());
+        Assert.False(c.Current.Locked);
+    }
+
+    [Fact]
     public void UnlockToNextBreakWithNoBreaksLasts24Hours()
     {
         var c = _pc.Install();
@@ -457,7 +474,7 @@ public sealed class ControllerTests : IDisposable
         Assert.ThrowsAny<Exception>(() => c.SetInternet(false));
 
         Assert.ThrowsAny<Exception>(() => c.SetInternet(false));
-        Assert.ThrowsAny<Exception>(c.CancelTimer);
+        Assert.ThrowsAny<Exception>(() => { c.CancelTimer(); });
         Assert.ThrowsAny<Exception>(() => c.SetBreaks([]));
         Assert.ThrowsAny<Exception>(() => c.SetAppBlocked("roblox", true));
         Assert.ThrowsAny<Exception>(() => c.ObserveHome(true));

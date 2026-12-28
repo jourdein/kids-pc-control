@@ -52,7 +52,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-html { scroll-padding-top: 5.5rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* The page keeps itself still when messages come and go, so the browser must not do it as well. */
+html { overflow-anchor: none; scroll-padding-top: 5.5rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
     margin: 0 auto;
@@ -87,18 +88,21 @@ fieldset { min-width: 0; border: 0; }
 button, input { font: inherit; color: inherit; }
 
 button {
+    --words: var(--ink);
+    position: relative;
     min-height: 2.75rem;
     padding: .5rem 1rem;
     border: 1.5px solid var(--edge);
     border-radius: .6rem;
     background: var(--field);
+    color: var(--words);
     font-weight: 600;
     cursor: pointer;
     touch-action: manipulation;
 }
 button:active { translate: 0 1px; }
 
-.main, #sign-in-button { border-color: var(--open); background: var(--open); color: var(--on-open); }
+.main, #sign-in-button { --words: var(--on-open); border-color: var(--open); background: var(--open); }
 
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 /* Only the script puts the focus here, for screen readers. */
@@ -109,18 +113,23 @@ button:active { translate: 0 1px; }
 .controls:disabled .panel { opacity: .5; }
 
 [aria-busy="true"] { cursor: progress; }
+/* The ring takes the place of the words, so that the button keeps its size and nothing moves. */
+[aria-busy="true"]:not([role="switch"]) { color: transparent; }
 [aria-busy="true"]:not([role="switch"])::after {
     content: "";
-    display: inline-block;
-    width: .8em;
-    height: .8em;
-    margin-left: .5em;
-    border: .15em solid;
+    position: absolute;
+    inset: 0;
+    width: 1.1em;
+    height: 1.1em;
+    margin: auto;
+    border: .15em solid var(--words);
     border-right-color: transparent;
     border-radius: 50%;
-    vertical-align: -.05em;
     animation: turn .8s linear infinite;
 }
+/* These have room for words of their own. */
+[aria-busy="true"][data-busy] { color: var(--words); }
+[aria-busy="true"][data-busy]::after { inset: 0 1rem 0 auto; }
 @keyframes turn { to { rotate: 1turn; } }
 
 input {
@@ -146,8 +155,9 @@ header { display: flex; align-items: baseline; justify-content: space-between; p
 h1 { font-size: 1.25rem; }
 #link { color: var(--quiet); font-size: .9375rem; }
 
-#notice { position: sticky; top: .5rem; z-index: 1; }
-#notice > div {
+#messages { position: sticky; top: .5rem; z-index: 1; }
+#notice { display: grid; max-height: 60vh; overflow-y: auto; }
+#notice > div, #news > p {
     display: flex;
     align-items: center;
     gap: .75rem;
@@ -158,17 +168,21 @@ h1 { font-size: 1.25rem; }
     background: var(--bad-back);
     font-weight: 600;
 }
-/* Goes away by itself, so it must not move the page. */
-#notice > .good { position: absolute; inset-inline: 0; border-color: var(--open); background: var(--good-back); }
+#notice > .offline { order: -2; }
+#notice > .not-locked { order: -1; background: var(--bad); color: var(--page); font-size: 1.1875rem; }
 #notice p { flex: 1; }
 #notice button { padding-block: .25rem; }
+/* Goes away by itself, so it must not move the page. */
+#news { position: absolute; top: 100%; inset-inline: 0; }
+#news > p { min-height: 4rem; border-color: var(--open); background: var(--good-back); }
 
 /* The PC */
 
 .screen {
     display: grid;
     place-content: center;
-    min-height: 10.5rem;
+    /* Room for the longest usual status, so that LOCK NOW stays where it is. */
+    min-height: 12.75rem;
     padding: 1.1rem 1.25rem;
     border: .7rem solid var(--case);
     border-radius: 1.1rem;
@@ -203,7 +217,7 @@ h1 { font-size: 1.25rem; }
 }
 #pin-message:empty { display: none; }
 #pin-message { font-weight: 600; }
-#sign-in-button { border-color: var(--on-screen-locked); background: var(--on-screen-locked); color: #4d163a; }
+#sign-in-button { min-width: 10rem; border-color: var(--on-screen-locked); --words: #4d163a; background: var(--on-screen-locked); }
 #sign-in :focus-visible { outline-color: var(--on-screen-locked); }
 
 /* Locking and unlocking */
@@ -215,7 +229,7 @@ h1 { font-size: 1.25rem; }
     border-color: var(--lock);
     border-radius: 1rem;
     background: var(--lock);
-    color: var(--on-lock);
+    --words: var(--on-lock);
     font: 800 1.6rem/1.2 var(--display);
     letter-spacing: .03em;
 }
@@ -230,7 +244,7 @@ h1 { font-size: 1.25rem; }
     min-height: 3.75rem;
     border-color: var(--open);
     background: var(--open);
-    color: var(--on-open);
+    --words: var(--on-open);
     font-size: 1.125rem;
 }
 
@@ -285,7 +299,7 @@ section > #apps { margin-top: 0; }
 .running { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
 .running li, .running button { max-width: 100%; }
 .running button { font-weight: 500; text-align: left; }
-.running [aria-pressed="true"] { border-color: var(--open); background: var(--open); color: var(--on-open); }
+.running [aria-pressed="true"] { --words: var(--on-open); border-color: var(--open); background: var(--open); }
 
 .day { display: flex; align-items: center; gap: .75rem; padding: .5rem 0; }
 .day h3 { width: 6.6rem; flex: none; }
@@ -316,14 +330,13 @@ dialog {
 dialog::backdrop { background: rgb(20 8 16 / .6); overflow: hidden; overscroll-behavior: contain; }
 dialog .actions { margin-top: 1.25rem; }
 dialog p { margin-top: .5rem; }
-dialog .main { border-color: var(--lock); background: var(--lock); color: var(--on-lock); }
+dialog .main { --words: var(--on-lock); border-color: var(--lock); background: var(--lock); }
 
 @media (min-width: 50rem) {
     main { display: grid; grid-template-columns: minmax(0, 23rem) minmax(0, 1fr); gap: 4rem; align-items: start; }
     main:not([data-signed-in]) { grid-template-columns: minmax(0, 27rem); justify-content: center; padding-top: 8vh; }
     header { padding-block: 1.5rem 1.25rem; }
     .first { position: sticky; top: 1rem; }
-    .screen { min-height: 13rem; }
     .rest { margin-top: 0; }
 }
 

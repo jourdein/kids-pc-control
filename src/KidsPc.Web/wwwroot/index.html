@@ -14,8 +14,11 @@
     <script type="module" src="app.js"></script>
 </head>
 <body>
-<!-- Failures and confirmations. Always present, so that screen readers announce what is put in it. -->
-<div id="notice" role="alert"></div>
+<!-- Always present, so that screen readers announce what is put in them: failures at once, good news politely. -->
+<div id="messages">
+    <div id="notice" role="alert" aria-atomic="false"></div>
+    <div id="news" role="status"></div>
+</div>
 
 <header>
     <h1>Kids' PC</h1>
@@ -58,7 +61,7 @@
                 </div>
                 <div class="timer-set" id="timer-set" hidden>
                     <p id="timer-text"></p>
-                    <button type="button" id="timer-cancel" data-busy="Cancelling…">Cancel timer</button>
+                    <button type="button" id="timer-cancel">Cancel timer</button>
                 </div>
             </div>
 
@@ -68,7 +71,7 @@
                     <button type="button" data-minutes="15">15 min</button>
                     <button type="button" data-minutes="30">30 min</button>
                     <button type="button" data-minutes="60">1 hour</button>
-                    <button type="button" class="wide" id="unlock-next" data-busy="Unlocking…"></button>
+                    <button type="button" class="wide" id="unlock-next"></button>
                 </div>
             </div>
         </fieldset>
@@ -111,7 +114,7 @@
                 <p class="error" id="add-error"></p>
                 <p>The app is blocked straight away. If it is open, it closes.</p>
                 <div class="actions">
-                    <button type="submit" class="main" id="add-save" data-busy="Blocking…">Block this app</button>
+                    <button type="submit" class="main" id="add-save">Block this app</button>
                     <button type="button" id="add-cancel">Cancel</button>
                 </div>
             </form>
@@ -123,7 +126,8 @@
             <ul id="days" class="plain"></ul>
             <form id="editor" class="panel" aria-labelledby="editor-title" novalidate hidden>
                 <h3 id="editor-title"></h3>
-                <p class="error" id="editor-changed"></p>
+                <p id="editor-restored" hidden>These changes are from before. They are not saved yet.</p>
+                <p class="error" id="editor-changed" tabindex="-1"></p>
                 <ul id="editor-breaks" class="plain"></ul>
                 <p class="quiet" id="editor-empty">No breaks on this day.</p>
                 <button type="button" id="editor-add">Add a break</button>
@@ -133,7 +137,7 @@
                     <p class="quiet">This replaces the breaks already set on those days.</p>
                 </fieldset>
                 <div class="actions">
-                    <button type="submit" class="main" id="editor-save" data-busy="Saving…">Save breaks</button>
+                    <button type="submit" class="main" id="editor-save">Save breaks</button>
                     <button type="button" id="editor-cancel">Cancel</button>
                 </div>
             </form>
@@ -162,7 +166,7 @@
                 <p class="error" id="change-error"></p>
                 <p>Other phones and computers will need to sign in again.</p>
                 <div class="actions">
-                    <button type="submit" class="main" id="change-save" data-busy="Changing…">Change PIN</button>
+                    <button type="submit" class="main" id="change-save">Change PIN</button>
                     <button type="button" id="change-cancel">Cancel</button>
                 </div>
             </form>

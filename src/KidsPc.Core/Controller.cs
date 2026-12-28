@@ -148,10 +148,17 @@ public class Controller
         return true;
     });
 
-    public void CancelTimer() => Run(() =>
+    /// <summary>
+    /// Cancels the timer, if there is one. Returns false if it has already locked the PC, as cancelling it
+    /// then would unlock the PC.
+    /// </summary>
+    public bool CancelTimer() => Run(() =>
     {
+        if (_state.TimerAt <= Now)
+            return false;
         if (_state.TimerAt is not null)
             Set(_state with { TimerAt = null });
+        return true;
     });
 
     public void SetBreaks(Break[] breaks) => Run(() =>
