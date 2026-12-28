@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using static KidsPc.Cover.NativeMethods;
 
@@ -21,7 +22,10 @@ internal static class Program
         if (SessionId() == 0)
             return Refuse("The trial must run in the signed-in session, not session 0. Add -i to the psexec command.");
 
-        return isWorker ? Trial.RunWorker(trialStart) : Trial.Supervise();
+        // By the time Supervise returns, Default is back, so a message box cannot hold up the release.
+        int exitCode = isWorker ? Trial.RunWorker(trialStart) : Trial.Supervise();
+        if (exitCode != 0) ShowMessage($"The lock screen trial did not work as expected. Details are in:\n{CoverLog.FilePath}");
+        return exitCode;
     }
 
     private static int Refuse(string message)
@@ -29,9 +33,16 @@ internal static class Program
         CoverLog.Write(message);
         if (AttachConsole(ATTACH_PARENT_PROCESS))
             Console.Error.WriteLine(message);
-        else if (SessionId() != 0) // Nobody could see or close a box in session 0.
-            MessageBox(IntPtr.Zero, message, "KidsPc.Cover", MB_ICONINFORMATION | MB_SETFOREGROUND);
+        ShowMessage($"{message}\n\nLog: {CoverLog.FilePath}");
         return 1;
+    }
+
+    private static void ShowMessage(string message)
+    {
+        // Nobody could see or close a box in session 0, or behind a lock.
+        if (SessionId() == 0 || !LockDesktop.CanShowMessage()) return;
+        if (MessageBox(IntPtr.Zero, message, "KidsPc.Cover", MB_ICONINFORMATION | MB_SETFOREGROUND) == 0)
+            CoverLog.Write($"MessageBox failed, error {Marshal.GetLastPInvokeError()}.");
     }
 
     private static int SessionId()

@@ -10,6 +10,7 @@ internal static class NativeMethods
     public const int UOI_NAME = 2;
     public const uint SDDL_REVISION_1 = 1;
     public const int ERROR_FILE_NOT_FOUND = 2;
+    public const uint SYNCHRONIZE = 0x00100000;
     public const uint HANDLE_FLAG_INHERIT = 0x0001;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint MB_ICONINFORMATION = 0x0040;
@@ -87,6 +88,10 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetWindowRect(IntPtr window, out RECT bounds);
 
+    /// <summary>Zero is a normal answer: no window has the foreground.</summary>
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
     [DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     public static extern int MessageBox(IntPtr owner, string text, string caption, uint type);
 
@@ -107,6 +112,9 @@ internal static class NativeMethods
     public static extern bool CreateProcess(string application, [In, Out] char[] commandLine, IntPtr processSecurity, IntPtr threadSecurity,
         [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags, IntPtr environment, string? directory,
         ref STARTUPINFO startup, out PROCESS_INFORMATION process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint processId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

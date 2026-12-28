@@ -8,6 +8,7 @@ namespace KidsPc.Cover;
 /// at 60 s the supervising process switches back and the worker stops; at 62 s a watchdog thread in the
 /// worker switches back and terminates it, even if the supervisor has died; at 65 s the supervisor
 /// terminates a worker that is still running. If the worker dies early, the supervisor switches back at once.
+/// If the sign-in desktop is showing at the end, the switch back waits until the person leaves it.
 /// </summary>
 internal static class Trial
 {
@@ -53,7 +54,7 @@ internal static class Trial
     private static void Watchdog(long start)
     {
         while (Stopwatch.GetElapsedTime(start) < WatchdogLimit) Thread.Sleep(100);
-        Abort("Watchdog: trial overran; terminating.");
+        Abort("Watchdog: trial overran; releasing and terminating.");
     }
 
     /// <summary>Not Environment.Exit, which can wait on a hung thread, nor a crash, which can wait on error reporting.</summary>
@@ -61,8 +62,8 @@ internal static class Trial
     {
         try
         {
-            LockDesktop.Release();
             CoverLog.Write(reason);
+            LockDesktop.ReleaseFromWorker();
         }
         finally
         {

@@ -7,6 +7,18 @@ internal static class CoverLog
 {
     public static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "KidsPc.Cover.log");
     private static readonly object Gate = new();
+    private static readonly Dictionary<string, string> LastByCall = [];
+
+    /// <summary>For polling: writes only when the result of this call differs from its last one.</summary>
+    public static void WriteChanged(string call, string result)
+    {
+        lock (LastByCall)
+        {
+            if (LastByCall.TryGetValue(call, out string? last) && last == result) return;
+            LastByCall[call] = result;
+        }
+        Write($"{call}: {result}");
+    }
 
     /// <summary>Best effort: a logging failure must never stop the lock from ending.</summary>
     public static void Write(string message)
