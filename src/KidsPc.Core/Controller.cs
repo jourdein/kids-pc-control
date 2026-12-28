@@ -1,5 +1,9 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+
+[assembly: InternalsVisibleTo("KidsPc.Core.Tests")]
+[assembly: InternalsVisibleTo("KidsPc.Web.Tests")]
 
 namespace KidsPc.Core;
 
@@ -93,10 +97,7 @@ public class Controller
         if (result == PinResult.Ok)
             state = state with { Sessions = With(state.Sessions, s) };
 
-        var changed = !ReferenceEquals(state, _state);
-        _state = state;
-        if (changed || _unsaved)
-            TrySave();
+        Keep(state);
         return result;
     }, retrySave: false);
 
@@ -212,7 +213,7 @@ public class Controller
 
     /// <summary>
     /// Changes the PIN and signs every session out. Returns false if the current PIN is wrong or the
-    /// source is paused.
+    /// source is paused, even if the wrong try could not be saved.
     /// </summary>
     public bool ChangePin(string current, string next, string source) =>
         ChangePin(current, next, source, sessions: []);
@@ -233,10 +234,10 @@ public class Controller
         var (result, state) = TryPin(current, source);
         if (result == PinResult.Ok)
             Set(_settings with { PinHash = PinHasher.Hash(next) }, state with { Sessions = sessions });
-        else if (!ReferenceEquals(state, _state))
-            Set(state);
+        else
+            Keep(state);
         return result == PinResult.Ok;
-    });
+    }, retrySave: false);
 
     public void ObserveHome(bool atHome) => Run(() =>
     {
@@ -247,7 +248,7 @@ public class Controller
 
     /// <summary>Adds a session, dropping the oldest if there would be too many.</summary>
     /// <param name="s">The session, with its token already hashed.</param>
-    public void AddSession(Session s) => Run(() =>
+    internal void AddSession(Session s) => Run(() =>
     {
         Set(_state with { Sessions = With(_state.Sessions, s) });
     });
@@ -303,6 +304,15 @@ public class Controller
         _unsaved = true;
         _store.Save(_settings, _state);
         _unsaved = false;
+    }
+
+    /// <summary>Applies a state even if it cannot be saved. Later calls keep trying to save it.</summary>
+    private void Keep(ControlState state)
+    {
+        var changed = !ReferenceEquals(state, _state);
+        _state = state;
+        if (changed || _unsaved)
+            TrySave();
     }
 
     // A disk that cannot be written must not stop a parent's PIN from working.

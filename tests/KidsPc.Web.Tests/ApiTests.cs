@@ -527,6 +527,24 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.TooManyRequests, (await _pc.Login()).StatusCode);
     }
 
+    [Fact]
+    public async Task AWrongCurrentPinIsRefusedAndCountedEvenIfSavingFails()
+    {
+        var cookie = await _pc.SignIn();
+        _pc.BreakSaving();
+        var body = new { current = TestApp.WrongPin, next = "222222" };
+
+        for (var i = 1; i <= 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized,
+                (await _pc.Send(HttpMethod.Put, "/api/pin", body, cookie)).StatusCode);
+            Assert.Equal(i, _pc.Controller.State.PinFailures["web:this-pc"].Count);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests,
+            (await _pc.Send(HttpMethod.Put, "/api/pin", body, cookie)).StatusCode);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
