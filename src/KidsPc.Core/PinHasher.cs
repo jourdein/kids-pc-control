@@ -20,6 +20,9 @@ public static class PinHasher
 
     public static bool Verify(string pin, string hash)
     {
+        if (!IsPin(pin))
+            return false;
+
         var parts = hash.Split('$');
         if (parts.Length != 4 || parts[0] != Scheme || !int.TryParse(parts[1], out var iterations) || iterations < 1)
             return false;
@@ -42,9 +45,11 @@ public static class PinHasher
     /// <summary>Throws unless the PIN is exactly 6 ASCII digits. The message never contains the PIN.</summary>
     internal static void CheckFormat(string pin)
     {
-        if (pin is not { Length: 6 } || !pin.All(char.IsAsciiDigit))
+        if (!IsPin(pin))
             throw new ArgumentException("A PIN must be exactly 6 digits.", nameof(pin));
     }
+
+    private static bool IsPin(string? pin) => pin is { Length: 6 } && pin.All(char.IsAsciiDigit);
 
     private static byte[] Derive(string pin, byte[] salt, int iterations) =>
         Rfc2898DeriveBytes.Pbkdf2(pin, salt, iterations, HashAlgorithmName.SHA256, HashLength);

@@ -5,7 +5,8 @@ namespace KidsPc.Core;
 
 /// <summary>
 /// The only place that changes the settings and state. Calls are serialised, each change is saved
-/// before <see cref="Changed"/> is raised, and a change still applies if saving it fails.
+/// before <see cref="Changed"/> is raised, and a change still applies if saving it fails. Later calls
+/// keep trying to save it, and throw if they cannot.
 /// </summary>
 public class Controller
 {
@@ -15,7 +16,7 @@ public class Controller
     private static readonly HashSet<string> WindowsProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "system", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost",
-        "fontdrvhost", "dwm", "explorer", "sihost", "logonui", "taskhostw", "ctfmon",
+        "fontdrvhost", "dwm", "explorer", "sihost", "logonui", "taskhostw", "ctfmon", "userinit", "lsaiso",
     };
 
     private const string OwnProcessPrefix = "KidsPc";
@@ -32,6 +33,9 @@ public class Controller
     private Settings _settings;
     private ControlState _state;
 
+    // Set while what is in memory may not be on disk.
+    private bool _unsaved;
+
     /// <exception cref="InvalidOperationException">Nothing has been saved yet.</exception>
     public Controller(StateStore store, TimeProvider clock)
     {
@@ -41,6 +45,10 @@ public class Controller
             ?? throw new InvalidOperationException("There are no saved settings. Run the installer first.");
     }
 
+    /// <summary>
+    /// Raised outside the lock after a change. Exceptions thrown by handlers are ignored, so that one
+    /// cannot replace a call's result or hide a failure to save, or stop the other handlers.
+    /// </summary>
     public event Action? Changed;
 
     public Settings Settings
@@ -66,8 +74,19 @@ public class Controller
         var (result, state) = TryPin(pin, source);
         if (!ReferenceEquals(state, _state))
             Set(state);
+        else if (_unsaved)
+        {
+            // A disk that cannot be written must not stop a parent's PIN from working.
+            try
+            {
+                Save();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
         return result;
-    });
+    }, retrySave: false);
 
     public DateTimeOffset? PausedUntil(string source)
     {
@@ -114,6 +133,7 @@ public class Controller
 
     public void SetBreaks(Break[] breaks) => Run(() =>
     {
+        ArgumentNullException.ThrowIfNull(breaks);
         if (breaks.Any(b => b is null || b.Start == b.End))
             throw new ArgumentException("A break must start and end at different times.", nameof(breaks));
 
@@ -140,6 +160,8 @@ public class Controller
     /// <summary>Adds an app, already blocked.</summary>
     public void AddApp(string name, string processName) => Run(() =>
     {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(processName);
         name = name.Trim();
         processName = processName.Trim();
         if (processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
@@ -172,6 +194,8 @@ public class Controller
     /// </summary>
     public bool ChangePin(string current, string next, string source) => Run(() =>
     {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(source);
         PinHasher.CheckFormat(next);
 
         var (result, state) = TryPin(current, source);
@@ -233,7 +257,14 @@ public class Controller
     {
         _settings = settings;
         _state = state;
-        _store.Save(settings, state);
+        Save();
+    }
+
+    private void Save()
+    {
+        _unsaved = true;
+        _store.Save(_settings, _state);
+        _unsaved = false;
     }
 
     private void Run(Action action) => Run(() =>
@@ -243,7 +274,8 @@ public class Controller
     });
 
     /// <summary>Runs one call under the lock, then reports any change once the lock is released.</summary>
-    private T Run<T>(Func<T> action)
+    /// <param name="retrySave">Whether an earlier failed save must succeed for the call to return.</param>
+    private T Run<T>(Func<T> action, bool retrySave = true)
     {
         var changed = false;
         try
@@ -253,7 +285,10 @@ public class Controller
                 var (settings, state) = (_settings, _state);
                 try
                 {
-                    return action();
+                    var result = action();
+                    if (retrySave && _unsaved)
+                        Save();
+                    return result;
                 }
                 finally
                 {
@@ -264,7 +299,22 @@ public class Controller
         finally
         {
             if (changed)
-                Changed?.Invoke();
+                RaiseChanged();
+        }
+    }
+
+    private void RaiseChanged()
+    {
+        foreach (var handler in Delegate.EnumerateInvocationList(Changed))
+        {
+            try
+            {
+                handler();
+            }
+            catch (Exception)
+            {
+                // See Changed.
+            }
         }
     }
 }

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace KidsPc.Core.Tests;
 
 public class PinHasherTests
@@ -46,4 +48,21 @@ public class PinHasherTests
     [InlineData("pbkdf2-sha256$600000$!!$!!")]
     [InlineData("pbkdf2-sha256$600000$AAAAAAAAAAAAAAAAAAAAAA==$")]
     public void DamagedHashNeverVerifies(string hash) => Assert.False(PinHasher.Verify("123456", hash));
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("1234567")]
+    public void OnlySixAsciiDigitsCanVerify(string pin)
+    {
+        // A hash that really is of this PIN, which Hash itself would refuse to make.
+        var salt = new byte[16];
+        var derived = Rfc2898DeriveBytes.Pbkdf2(pin, salt, 1, HashAlgorithmName.SHA256, 32);
+        var hash = $"pbkdf2-sha256$1${Convert.ToBase64String(salt)}${Convert.ToBase64String(derived)}";
+
+        Assert.False(PinHasher.Verify(pin, hash));
+    }
+
+    [Fact]
+    public void MissingPinDoesNotVerify() =>
+        Assert.False(PinHasher.Verify(null!, PinHasher.Hash("123456")));
 }

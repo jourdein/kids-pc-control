@@ -123,4 +123,28 @@ public sealed class StateStoreTests : IDisposable
         Save(internetOn: false);
         Assert.False(LoadedInternetOn());
     }
+
+    private FileStream Lock() => new(_pc.StateFile, FileMode.Open, FileAccess.Read, FileShare.None);
+
+    [Fact]
+    public async Task BrieflyLockedFileIsReadAgain()
+    {
+        Save(internetOn: false);
+        Save(internetOn: true);
+        var held = Lock();
+        var release = Task.Delay(300).ContinueWith(_ => held.Dispose());
+
+        Assert.True(LoadedInternetOn());
+        await release;
+    }
+
+    [Fact]
+    public void FileThatStaysLockedUsesBackup()
+    {
+        Save(internetOn: false);
+        Save(internetOn: true);
+        using var held = Lock();
+
+        Assert.False(LoadedInternetOn());
+    }
 }

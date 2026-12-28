@@ -245,6 +245,7 @@ public sealed class ControllerTests : IDisposable
     [InlineData("wininit"), InlineData("winlogon"), InlineData("services"), InlineData("lsass")]
     [InlineData("svchost"), InlineData("fontdrvhost"), InlineData("dwm"), InlineData(" Explorer.exe ")]
     [InlineData("sihost"), InlineData("LogonUI"), InlineData("taskhostw"), InlineData("ctfmon")]
+    [InlineData("userinit"), InlineData("LsaIso.exe")]
     [InlineData("KidsPc.Service"), InlineData("kidspccover.exe")]
     public void WindowsAndOwnProcessesCannotBeBlocked(string processName)
     {
@@ -338,5 +339,115 @@ public sealed class ControllerTests : IDisposable
         c.LockNow();
 
         Assert.True(readFromAnotherThread);
+    }
+
+    // A folder where the temporary file should go makes every save fail.
+    private void BreakSaving() => Directory.CreateDirectory(_pc.StateFile + ".tmp");
+
+    private void RepairSaving() => Directory.Delete(_pc.StateFile + ".tmp");
+
+    [Fact]
+    public void RepeatingAnActionSavesWhatFailedToSave()
+    {
+        var c = _pc.Install();
+        BreakSaving();
+        Assert.ThrowsAny<Exception>(c.LockNow);
+        Assert.ThrowsAny<Exception>(c.LockNow);
+
+        RepairSaving();
+        var changes = CountChanges(c, c.LockNow);
+
+        Assert.Equal(0, changes);
+        Assert.Equal(ActionKind.LockNow, _pc.Restart().State.Action);
+    }
+
+    [Fact]
+    public void CallsThatChangeNothingStillRetryAFailedSave()
+    {
+        var c = _pc.Install();
+        BreakSaving();
+        Assert.ThrowsAny<Exception>(() => c.SetInternet(false));
+
+        Assert.ThrowsAny<Exception>(() => c.SetInternet(false));
+        Assert.ThrowsAny<Exception>(c.CancelTimer);
+        Assert.ThrowsAny<Exception>(() => c.SetBreaks([]));
+        Assert.ThrowsAny<Exception>(() => c.SetAppBlocked("roblox", true));
+        Assert.ThrowsAny<Exception>(() => c.ObserveHome(true));
+
+        RepairSaving();
+        c.ObserveHome(true);
+
+        Assert.False(_pc.Restart().Settings.InternetOn);
+    }
+
+    [Fact]
+    public void RightPinStillWorksWhileSavingFails()
+    {
+        var c = _pc.Install();
+        BreakSaving();
+        Assert.ThrowsAny<Exception>(c.LockNow);
+
+        Assert.Equal(PinResult.Ok, c.CheckPin(TestPc.Pin, "pc"));
+
+        RepairSaving();
+        Assert.Equal(PinResult.Ok, c.CheckPin(TestPc.Pin, "pc"));
+        Assert.Equal(ActionKind.LockNow, _pc.Restart().State.Action);
+    }
+
+    [Fact]
+    public void MissingPinCountsAsAWrongTry()
+    {
+        var c = _pc.Install();
+
+        Assert.Equal(PinResult.Wrong, c.CheckPin(null!, "pc"));
+
+        Assert.Equal(1, c.State.PinFailures["pc"].Count);
+    }
+
+    [Fact]
+    public void NullArgumentsAreRefused()
+    {
+        var c = _pc.Install();
+
+        var changes = CountChanges(c, () =>
+        {
+            Assert.ThrowsAny<ArgumentException>(() => c.AddApp(null!, "game"));
+            Assert.ThrowsAny<ArgumentException>(() => c.AddApp("Game", null!));
+            Assert.ThrowsAny<ArgumentException>(() => c.SetBreaks(null!));
+            Assert.ThrowsAny<ArgumentException>(() => c.SetBreaks([null!]));
+            Assert.ThrowsAny<ArgumentException>(() => c.ChangePin(null!, "222222", "pc"));
+            Assert.ThrowsAny<ArgumentException>(() => c.ChangePin(TestPc.Pin, null!, "pc"));
+            Assert.ThrowsAny<ArgumentException>(() => c.ChangePin(TestPc.Pin, "222222", null!));
+        });
+
+        Assert.Equal(0, changes);
+    }
+
+    [Fact]
+    public void SecretsAreNotPrinted()
+    {
+        var settings = TestPc.Settings;
+        var session = new Session("secret-token-hash", In(1));
+
+        Assert.DoesNotContain(settings.PinHash, settings.ToString());
+        Assert.DoesNotContain(settings.PinHash.Split('$')[3], $"{settings}");
+        Assert.DoesNotContain("secret-token-hash", session.ToString());
+        Assert.DoesNotContain("secret-token-hash", $"{TestPc.Idle with { Sessions = [session] }}");
+    }
+
+    [Fact]
+    public void FailingChangedHandlerIsIgnored()
+    {
+        var c = _pc.Install();
+        var laterHandlerRan = false;
+        c.Changed += () => throw new InvalidOperationException("handler");
+        c.Changed += () => laterHandlerRan = true;
+
+        Assert.True(c.LockIn(15));
+        Assert.True(laterHandlerRan);
+
+        BreakSaving();
+        var error = Record.Exception(c.LockNow);
+        Assert.True(error is IOException or UnauthorizedAccessException, $"{error?.GetType()}");
     }
 }
