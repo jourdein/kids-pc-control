@@ -50,7 +50,12 @@ public static class WebApp
 
         var files = new EmbeddedFileProvider(typeof(WebApp).Assembly, "KidsPc.Web.wwwroot");
         app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
-        app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = files,
+            // Always checked again, so that an update never leaves a phone with a mix of old and new files.
+            OnPrepareResponse = file => file.Context.Response.Headers.CacheControl = "no-cache",
+        });
 
         var api = app.MapGroup("/api");
         api.MapPost("/login", (HttpContext context) => Login(context, c)).WithMetadata(new Anonymous());

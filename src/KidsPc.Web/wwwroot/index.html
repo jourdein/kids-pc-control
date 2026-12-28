@@ -4,8 +4,183 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Kids' PC</title>
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#eceff1" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1b151a" media="(prefers-color-scheme: dark)">
+    <meta name="apple-mobile-web-app-title" content="Kids' PC">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="app.css">
+    <script type="module" src="app.js"></script>
 </head>
 <body>
-    <p>The control page is not built yet.</p>
+<!-- Failures and confirmations. Always present, so that screen readers announce what is put in it. -->
+<div id="notice" role="alert"></div>
+
+<header>
+    <h1>Kids' PC</h1>
+    <p id="link"></p>
+</header>
+
+<main>
+    <div class="first">
+        <!-- A picture of the PC: what it says is what the PC is doing. -->
+        <div class="pc" id="pc" data-look="waiting">
+            <div class="screen">
+                <div id="status" role="status" aria-atomic="true" tabindex="-1">
+                    <h2 id="headline">Checking the PC…</h2>
+                    <p id="detail"></p>
+                </div>
+                <form id="sign-in" hidden>
+                    <label for="pin">Parent PIN</label>
+                    <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password"
+                           enterkeyhint="go" aria-describedby="pin-message">
+                    <p id="pin-message" role="alert"></p>
+                    <button type="submit" id="sign-in-button" data-busy="Checking…">Sign in</button>
+                </form>
+            </div>
+            <div class="stand"></div>
+        </div>
+
+        <fieldset class="controls" id="lock-controls" hidden>
+            <legend class="visually-hidden">Lock and unlock</legend>
+
+            <div id="lock-box">
+                <button type="button" id="lock" class="lock" data-busy="Locking…">LOCK NOW</button>
+            </div>
+
+            <div id="timer-box" role="group" aria-labelledby="timer-title">
+                <h3 id="timer-title">Lock in</h3>
+                <div class="times" id="timer-times">
+                    <button type="button" data-minutes="15">15 min</button>
+                    <button type="button" data-minutes="30">30 min</button>
+                    <button type="button" data-minutes="60">1 hour</button>
+                </div>
+                <div class="timer-set" id="timer-set" hidden>
+                    <p id="timer-text"></p>
+                    <button type="button" id="timer-cancel" data-busy="Cancelling…">Cancel timer</button>
+                </div>
+            </div>
+
+            <div id="unlock-box" role="group" aria-labelledby="unlock-title">
+                <h3 id="unlock-title"></h3>
+                <div class="times">
+                    <button type="button" data-minutes="15">15 min</button>
+                    <button type="button" data-minutes="30">30 min</button>
+                    <button type="button" data-minutes="60">1 hour</button>
+                    <button type="button" class="wide" id="unlock-next" data-busy="Unlocking…"></button>
+                </div>
+            </div>
+        </fieldset>
+    </div>
+
+    <fieldset class="controls rest" id="other-controls" hidden>
+        <legend class="visually-hidden">Internet, apps, breaks and PIN</legend>
+
+        <section aria-labelledby="use-title">
+            <h2 id="use-title">What the PC can use</h2>
+            <div class="row">
+                <div class="what">
+                    <h3 id="internet-name">Internet</h3>
+                    <p class="word" id="internet-word"></p>
+                    <p class="quiet" id="internet-help">Affects everyone on the PC. This page still works when it is off.</p>
+                </div>
+                <button type="button" role="switch" id="internet" aria-labelledby="internet-name"
+                        aria-describedby="internet-word internet-help"></button>
+            </div>
+            <ul id="apps" class="plain"></ul>
+            <p class="quiet">A blocked app is closed whenever it starts.</p>
+            <button type="button" id="add-open" aria-expanded="false" aria-controls="add">Add an app</button>
+            <form id="add" class="panel" aria-labelledby="add-title" novalidate hidden>
+                <h3 id="add-title">Add an app</h3>
+                <div role="group" aria-labelledby="running-title">
+                    <p id="running-title">Choose one that is open on the PC now</p>
+                    <ul id="running" class="plain running"></ul>
+                    <p class="quiet" id="running-message"></p>
+                </div>
+                <div class="field">
+                    <label for="app-process">Or type its program name</label>
+                    <input id="app-process" name="process" autocomplete="off" autocapitalize="none"
+                           autocorrect="off" spellcheck="false" aria-describedby="process-help">
+                    <p class="quiet" id="process-help">As Task Manager shows it, such as notepad.exe</p>
+                </div>
+                <div class="field">
+                    <label for="app-name">Name to show on this page (optional)</label>
+                    <input id="app-name" name="name" autocomplete="off">
+                </div>
+                <p class="error" id="add-error"></p>
+                <p>The app is blocked straight away. If it is open, it closes.</p>
+                <div class="actions">
+                    <button type="submit" class="main" id="add-save" data-busy="Blocking…">Block this app</button>
+                    <button type="button" id="add-cancel">Cancel</button>
+                </div>
+            </form>
+        </section>
+
+        <section aria-labelledby="breaks-title">
+            <h2 id="breaks-title">Breaks</h2>
+            <p class="quiet">The PC locks itself at these times every week.</p>
+            <ul id="days" class="plain"></ul>
+            <form id="editor" class="panel" aria-labelledby="editor-title" novalidate hidden>
+                <h3 id="editor-title"></h3>
+                <p class="error" id="editor-changed"></p>
+                <ul id="editor-breaks" class="plain"></ul>
+                <p class="quiet" id="editor-empty">No breaks on this day.</p>
+                <button type="button" id="editor-add">Add a break</button>
+                <fieldset class="copy">
+                    <legend>Use the same breaks on</legend>
+                    <div class="copy-days" id="copy-days"></div>
+                    <p class="quiet">This replaces the breaks already set on those days.</p>
+                </fieldset>
+                <div class="actions">
+                    <button type="submit" class="main" id="editor-save" data-busy="Saving…">Save breaks</button>
+                    <button type="button" id="editor-cancel">Cancel</button>
+                </div>
+            </form>
+        </section>
+
+        <section aria-labelledby="pin-title">
+            <h2 id="pin-title">Parent PIN</h2>
+            <p class="quiet">The same PIN unlocks the PC and opens this page.</p>
+            <button type="button" id="change-open" aria-expanded="false" aria-controls="change">Change PIN</button>
+            <form id="change" class="panel" aria-label="Change PIN" novalidate hidden>
+                <div class="field">
+                    <label for="pin-current">Current PIN</label>
+                    <input id="pin-current" name="current" class="pin" type="password" inputmode="numeric"
+                           autocomplete="current-password">
+                </div>
+                <div class="field">
+                    <label for="pin-next">New PIN, 6 digits</label>
+                    <input id="pin-next" name="next" class="pin" type="password" inputmode="numeric"
+                           autocomplete="new-password">
+                </div>
+                <div class="field">
+                    <label for="pin-again">New PIN again</label>
+                    <input id="pin-again" name="again" class="pin" type="password" inputmode="numeric"
+                           autocomplete="new-password">
+                </div>
+                <p class="error" id="change-error"></p>
+                <p>Other phones and computers will need to sign in again.</p>
+                <div class="actions">
+                    <button type="submit" class="main" id="change-save" data-busy="Changing…">Change PIN</button>
+                    <button type="button" id="change-cancel">Cancel</button>
+                </div>
+            </form>
+        </section>
+    </fieldset>
+</main>
+
+<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+    <form method="dialog">
+        <h2 id="ask-title"></h2>
+        <p id="ask-text"></p>
+        <div class="actions">
+            <button value="yes" class="main" id="ask-yes"></button>
+            <button value="no" id="ask-no"></button>
+        </div>
+    </form>
+</dialog>
+
+<noscript><p>This page needs JavaScript to control the PC.</p></noscript>
 </body>
 </html>

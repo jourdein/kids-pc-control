@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using KidsPc.Core;
 
 namespace KidsPc.Web.Tests;
@@ -669,12 +670,32 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Equal(api, response.Headers.CacheControl?.NoStore ?? false);
     }
 
-    [Fact]
-    public async Task ThePageIsServedFromTheAssembly()
+    [Theory]
+    [InlineData("/", "text/html", "<!doctype html>")]
+    [InlineData("/index.html", "text/html", "<!doctype html>")]
+    [InlineData("/app.css", "text/css", ":root")]
+    [InlineData("/app.js", "text/javascript", "/api/state")]
+    [InlineData("/icon.svg", "image/svg+xml", "<svg")]
+    [InlineData("/apple-touch-icon.png", "image/png", "PNG")]
+    public async Task ThePageAndItsFilesAreServedFromTheAssembly(string path, string type, string contains)
     {
-        var response = await _pc.Send(HttpMethod.Get, "/");
+        var response = await _pc.Send(HttpMethod.Get, path);
 
-        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("<!doctype html>", await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(type, response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains(contains, await response.Content.ReadAsStringAsync());
+        Assert.True(response.Headers.CacheControl?.NoCache);
+        AssertSecurityHeaders(response, api: false);
+    }
+
+    [Fact]
+    public async Task ThePageFitsTheContentSecurityPolicyAndItsFilesExist()
+    {
+        var page = await (await _pc.Send(HttpMethod.Get, "/")).Content.ReadAsStringAsync();
+
+        Assert.DoesNotMatch(@"\sstyle=|\son\w+=|<style|<script(?![^>]*\ssrc=)|https?://", page);
+        foreach (Match file in Regex.Matches(page, "(?:src|href)=\"([^\"]+)\""))
+            Assert.Equal(HttpStatusCode.OK,
+                (await _pc.Send(HttpMethod.Get, "/" + file.Groups[1].Value)).StatusCode);
     }
 }
