@@ -1,0 +1,270 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace KidsPc.Core;
+
+/// <summary>
+/// The only place that changes the settings and state. Calls are serialised, each change is saved
+/// before <see cref="Changed"/> is raised, and a change still applies if saving it fails.
+/// </summary>
+public class Controller
+{
+    private const int LongestTimerMinutes = 720;
+
+    // Closing these would break Windows.
+    private static readonly HashSet<string> WindowsProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "system", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost",
+        "fontdrvhost", "dwm", "explorer", "sihost", "logonui", "taskhostw", "ctfmon",
+    };
+
+    private const string OwnProcessPrefix = "KidsPc";
+
+    // Characters Windows does not allow in a file name.
+    private const string PathCharacters = "\\/:*?\"<>|";
+
+    private readonly Lock _lock = new();
+    private readonly HomeMonitor _home = new();
+    private readonly StateStore _store;
+    private readonly TimeProvider _clock;
+
+    // Replaced, never altered, so that what has been handed out stays as it was.
+    private Settings _settings;
+    private ControlState _state;
+
+    /// <exception cref="InvalidOperationException">Nothing has been saved yet.</exception>
+    public Controller(StateStore store, TimeProvider clock)
+    {
+        _store = store;
+        _clock = clock;
+        (_settings, _state) = store.Load()
+            ?? throw new InvalidOperationException("There are no saved settings. Run the installer first.");
+    }
+
+    public event Action? Changed;
+
+    public Settings Settings
+    {
+        get { lock (_lock) return _settings; }
+    }
+
+    public ControlState State
+    {
+        get { lock (_lock) return _state; }
+    }
+
+    public Decision Current
+    {
+        get { lock (_lock) return RuleEngine.Evaluate(_settings, _state, Now); }
+    }
+
+    private DateTimeOffset Now => _clock.GetUtcNow();
+
+    /// <param name="source">"pc" or "web:&lt;ip&gt;".</param>
+    public PinResult CheckPin(string pin, string source) => Run(() =>
+    {
+        var (result, state) = TryPin(pin, source);
+        if (!ReferenceEquals(state, _state))
+            Set(state);
+        return result;
+    });
+
+    public DateTimeOffset? PausedUntil(string source)
+    {
+        lock (_lock) return PinGate.PausedUntil(_state.PinFailures, source, Now);
+    }
+
+    public void LockNow() => Run(() =>
+    {
+        if (_state is not { Action: ActionKind.LockNow, UnlockUntil: null, TimerAt: null })
+            Set(_state with { Action = ActionKind.LockNow, UnlockUntil = null, TimerAt = null });
+    });
+
+    /// <param name="minutes">15, 30 or 60; null lasts until the next break, or 24 hours if there is none.</param>
+    public void Unlock(int? minutes) => Run(() =>
+    {
+        if (minutes is not (null or 15 or 30 or 60))
+            throw new ArgumentException("An unlock lasts 15, 30 or 60 minutes.", nameof(minutes));
+
+        var now = Now;
+        var until = minutes is { } m
+            ? now.AddMinutes(m)
+            : RuleEngine.NextBreakStart(_settings, now) ?? now.AddHours(24);
+        Set(_state with { Action = ActionKind.Unlock, UnlockUntil = until, TimerAt = null });
+    });
+
+    /// <summary>Locks after a delay. Returns false if the PC is already locked.</summary>
+    public bool LockIn(int minutes) => Run(() =>
+    {
+        if (minutes is < 1 or > LongestTimerMinutes)
+            throw new ArgumentException($"A timer lasts 1 to {LongestTimerMinutes} minutes.", nameof(minutes));
+
+        var now = Now;
+        if (RuleEngine.Evaluate(_settings, _state, now).Locked)
+            return false;
+        Set(_state with { TimerAt = now.AddMinutes(minutes) });
+        return true;
+    });
+
+    public void CancelTimer() => Run(() =>
+    {
+        if (_state.TimerAt is not null)
+            Set(_state with { TimerAt = null });
+    });
+
+    public void SetBreaks(Break[] breaks) => Run(() =>
+    {
+        if (breaks.Any(b => b is null || b.Start == b.End))
+            throw new ArgumentException("A break must start and end at different times.", nameof(breaks));
+
+        if (!_settings.Breaks.SequenceEqual(breaks))
+            Set(_settings with { Breaks = [.. breaks] });
+    });
+
+    public void SetInternet(bool on) => Run(() =>
+    {
+        if (_settings.InternetOn != on)
+            Set(_settings with { InternetOn = on });
+    });
+
+    public void SetAppBlocked(string id, bool blocked) => Run(() =>
+    {
+        var app = App(id);
+        if (app.Blocked != blocked)
+            Set(_settings with
+            {
+                Apps = [.. _settings.Apps.Select(a => a == app ? a with { Blocked = blocked } : a)],
+            });
+    });
+
+    /// <summary>Adds an app, already blocked.</summary>
+    public void AddApp(string name, string processName) => Run(() =>
+    {
+        name = name.Trim();
+        processName = processName.Trim();
+        if (processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            processName = processName[..^4].TrimEnd();
+
+        if (name.Length == 0 || processName.Length == 0)
+            throw new ArgumentException("An app needs a name and a process name.");
+        if (processName.Any(c => char.IsControl(c) || PathCharacters.Contains(c)))
+            throw new ArgumentException("A process name is a file name, not a path.", nameof(processName));
+        if (WindowsProcesses.Contains(processName)
+            || processName.StartsWith(OwnProcessPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Windows or parental control needs that process.", nameof(processName));
+        if (_settings.Apps.Any(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+            || a.ProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase)))
+            throw new ArgumentException("That app is already on the list.");
+
+        var app = new BlockedApp(Guid.NewGuid().ToString("N"), name, [processName], [], true);
+        Set(_settings with { Apps = [.. _settings.Apps, app] });
+    });
+
+    public void RemoveApp(string id) => Run(() =>
+    {
+        var app = App(id);
+        Set(_settings with { Apps = [.. _settings.Apps.Where(a => a != app)] });
+    });
+
+    /// <summary>
+    /// Changes the PIN and signs every session out. Returns false if the current PIN is wrong or the
+    /// source is paused.
+    /// </summary>
+    public bool ChangePin(string current, string next, string source) => Run(() =>
+    {
+        PinHasher.CheckFormat(next);
+
+        var (result, state) = TryPin(current, source);
+        if (result == PinResult.Ok)
+            Set(_settings with { PinHash = PinHasher.Hash(next) }, state with { Sessions = [] });
+        else if (!ReferenceEquals(state, _state))
+            Set(state);
+        return result == PinResult.Ok;
+    });
+
+    public void ObserveHome(bool atHome) => Run(() =>
+    {
+        var away = _home.Observe(atHome, _state.AwayLocked, Now);
+        if (away != _state.AwayLocked)
+            Set(_state with { AwayLocked = away });
+    });
+
+    /// <param name="s">The session, with its token already hashed.</param>
+    public void AddSession(Session s) => Run(() =>
+    {
+        var now = Now;
+        Set(_state with { Sessions = [.. _state.Sessions.Where(x => x.ExpiresAt > now), s] });
+    });
+
+    public bool HasSession(string tokenHash)
+    {
+        var wanted = Encoding.UTF8.GetBytes(tokenHash);
+        lock (_lock)
+        {
+            var now = Now;
+            return _state.Sessions.Any(s => s.ExpiresAt > now
+                && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(s.TokenHash), wanted));
+        }
+    }
+
+    /// <summary>Checks a PIN and returns the state with the try counted, for the caller to keep.</summary>
+    private (PinResult, ControlState) TryPin(string pin, string source)
+    {
+        var now = Now;
+        var failures = _state.PinFailures;
+        if (PinGate.PausedUntil(failures, source, now) is not null)
+            return (PinResult.Paused, _state);
+
+        var ok = PinHasher.Verify(pin, _settings.PinHash);
+        var counted = ok ? PinGate.Clear(failures, source) : PinGate.Fail(failures, source, now);
+        var state = counted == failures ? _state : _state with { PinFailures = counted };
+        return (ok ? PinResult.Ok : PinResult.Wrong, state);
+    }
+
+    private BlockedApp App(string id) =>
+        _settings.Apps.FirstOrDefault(a => a.Id == id)
+            ?? throw new KeyNotFoundException("There is no app with that id.");
+
+    private void Set(ControlState state) => Set(_settings, state);
+
+    private void Set(Settings settings) => Set(settings, _state);
+
+    private void Set(Settings settings, ControlState state)
+    {
+        _settings = settings;
+        _state = state;
+        _store.Save(settings, state);
+    }
+
+    private void Run(Action action) => Run(() =>
+    {
+        action();
+        return true;
+    });
+
+    /// <summary>Runs one call under the lock, then reports any change once the lock is released.</summary>
+    private T Run<T>(Func<T> action)
+    {
+        var changed = false;
+        try
+        {
+            lock (_lock)
+            {
+                var (settings, state) = (_settings, _state);
+                try
+                {
+                    return action();
+                }
+                finally
+                {
+                    changed = !ReferenceEquals(settings, _settings) || !ReferenceEquals(state, _state);
+                }
+            }
+        }
+        finally
+        {
+            if (changed)
+                Changed?.Invoke();
+        }
+    }
+}

@@ -1,0 +1,342 @@
+namespace KidsPc.Core.Tests;
+
+public sealed class ControllerTests : IDisposable
+{
+    private readonly TestPc _pc = new();
+
+    public void Dispose() => _pc.Dispose();
+
+    private static DateTimeOffset In(int minutes) => TestPc.Start.AddMinutes(minutes);
+
+    private static Break Monday(int startHour, int endHour) =>
+        new(DayOfWeek.Monday, new(startHour, 0), new(endHour, 0));
+
+    private static void GoAway(Controller c, TestPc pc)
+    {
+        for (var i = 0; i <= 30; i++)
+        {
+            c.ObserveHome(false);
+            pc.Clock.Advance(TimeSpan.FromSeconds(10));
+        }
+        Assert.True(c.State.AwayLocked);
+    }
+
+    private static int CountChanges(Controller c, Action action)
+    {
+        var count = 0;
+        void Count() => count++;
+        c.Changed += Count;
+        action();
+        c.Changed -= Count;
+        return count;
+    }
+
+    [Fact]
+    public void NothingSavedCannotStart() => Assert.Throws<InvalidOperationException>(_pc.Restart);
+
+    [Fact]
+    public void PauseTimerAndLockSurviveRestart()
+    {
+        var first = _pc.Install();
+        Assert.True(first.LockIn(30));
+        for (var i = 0; i < 5; i++)
+            first.CheckPin(TestPc.WrongPin, "pc");
+
+        var second = _pc.Restart();
+        Assert.Equal(In(5), second.PausedUntil("pc"));
+        Assert.Equal(In(30), second.State.TimerAt);
+
+        second.LockNow();
+
+        Assert.Equal(new Decision(true, LockReason.LockNow, null), _pc.Restart().Current);
+    }
+
+    [Fact]
+    public void UnlockClearsLockNowAndPendingTimer()
+    {
+        var c = _pc.Install();
+        Assert.True(c.LockIn(15));
+        c.LockNow();
+        c.Unlock(60);
+        Assert.False(c.Current.Locked);
+
+        Assert.True(c.LockIn(15));
+        c.Unlock(60);
+
+        Assert.Null(c.State.TimerAt);
+        Assert.Equal(ActionKind.Unlock, c.State.Action);
+        _pc.Advance(30);
+        Assert.False(c.Current.Locked);
+    }
+
+    [Fact]
+    public void LockNowClearsUnlockAndTimer()
+    {
+        var c = _pc.Install();
+        c.Unlock(60);
+        Assert.True(c.LockIn(15));
+
+        c.LockNow();
+
+        Assert.Equal(ActionKind.LockNow, c.State.Action);
+        Assert.Null(c.State.UnlockUntil);
+        Assert.Null(c.State.TimerAt);
+        Assert.Equal(new Decision(true, LockReason.LockNow, null), c.Current);
+    }
+
+    [Fact]
+    public void TimerSetDuringUnlockStillFires()
+    {
+        var c = _pc.Install();
+        c.Unlock(60);
+        Assert.True(c.LockIn(15));
+        Assert.Equal(In(60), c.State.UnlockUntil);
+
+        _pc.Advance(14);
+        Assert.False(c.Current.Locked);
+        _pc.Advance(1);
+
+        Assert.Equal(new Decision(true, LockReason.Timer, null), c.Current);
+    }
+
+    [Fact]
+    public void LockInWhileLockedIsRefused()
+    {
+        var c = _pc.Install(Monday(9, 11));
+        var before = c.State;
+
+        var changes = CountChanges(c, () => Assert.False(c.LockIn(15)));
+
+        Assert.Same(before, c.State);
+        Assert.Equal(0, changes);
+    }
+
+    [Fact]
+    public void CancelTimerStopsTheTimer()
+    {
+        var c = _pc.Install();
+        c.LockIn(15);
+
+        c.CancelTimer();
+        _pc.Advance(20);
+
+        Assert.False(c.Current.Locked);
+        Assert.Null(_pc.Restart().State.TimerAt);
+    }
+
+    [Fact]
+    public void UnlockToNextBreakWithNoBreaksLasts24Hours()
+    {
+        var c = _pc.Install();
+        c.LockNow();
+
+        c.Unlock(null);
+
+        Assert.Equal(In(24 * 60), c.State.UnlockUntil);
+        Assert.False(c.Current.Locked);
+
+        GoAway(c, _pc);
+        c.Unlock(null);
+
+        Assert.Equal(_pc.Clock.GetUtcNow().AddHours(24), c.State.UnlockUntil);
+        Assert.False(c.Current.Locked);
+    }
+
+    [Fact]
+    public void UnlockToNextBreakStopsAtItsStart()
+    {
+        var c = _pc.Install(Monday(9, 11), Monday(13, 15));
+
+        c.Unlock(null);
+
+        Assert.Equal(In(3 * 60), c.State.UnlockUntil);
+    }
+
+    [Fact]
+    public void RejectsBadInput()
+    {
+        var c = _pc.Install();
+
+        var changes = CountChanges(c, () =>
+        {
+            Assert.Throws<ArgumentException>(() => c.SetBreaks([Monday(13, 13)]));
+            Assert.Throws<ArgumentException>(() => c.ChangePin(TestPc.Pin, "12345", "pc"));
+            Assert.Throws<ArgumentException>(() => c.ChangePin(TestPc.Pin, "abcdef", "pc"));
+            Assert.Throws<ArgumentException>(() => c.Unlock(20));
+            Assert.Throws<ArgumentException>(() => c.LockIn(0));
+            Assert.Throws<ArgumentException>(() => c.LockIn(721));
+        });
+
+        Assert.Equal(0, changes);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(720)]
+    public void LockInAcceptsTheLimits(int minutes)
+    {
+        var c = _pc.Install();
+
+        Assert.True(c.LockIn(minutes));
+
+        Assert.Equal(In(minutes), c.State.TimerAt);
+    }
+
+    [Fact]
+    public void SetBreaksAndInternetAreSavedAndReportedOnce()
+    {
+        var c = _pc.Install();
+        Break[] breaks = [Monday(9, 11)];
+
+        Assert.Equal(1, CountChanges(c, () => c.SetBreaks(breaks)));
+        Assert.Equal(0, CountChanges(c, () => c.SetBreaks([Monday(9, 11)])));
+        Assert.Equal(1, CountChanges(c, () => c.SetInternet(false)));
+        Assert.Equal(0, CountChanges(c, () => c.SetInternet(false)));
+
+        breaks[0] = Monday(20, 21);
+        Assert.Equal([Monday(9, 11)], c.Settings.Breaks);
+        Assert.True(c.Current.Locked);
+        var saved = _pc.Restart().Settings;
+        Assert.Equal([Monday(9, 11)], saved.Breaks);
+        Assert.False(saved.InternetOn);
+    }
+
+    [Fact]
+    public void AppsCanBeAddedBlockedAndRemoved()
+    {
+        var c = _pc.Install();
+
+        c.AddApp("  Minecraft ", " Minecraft.Windows.EXE ");
+        var added = c.Settings.Apps[1];
+        Assert.Equal("Minecraft", added.Name);
+        Assert.Equal(["Minecraft.Windows"], added.ProcessNames);
+        Assert.Empty(added.PathContains);
+        Assert.True(added.Blocked);
+        Assert.NotEqual("roblox", added.Id);
+
+        c.SetAppBlocked(added.Id, false);
+        Assert.False(_pc.Restart().Settings.Apps[1].Blocked);
+        Assert.Equal(0, CountChanges(c, () => c.SetAppBlocked(added.Id, false)));
+
+        c.RemoveApp(added.Id);
+        Assert.Equal("roblox", Assert.Single(_pc.Restart().Settings.Apps).Id);
+    }
+
+    [Theory]
+    [InlineData("", "game")]
+    [InlineData("Game", "  ")]
+    [InlineData("Game", ".exe")]
+    [InlineData("Game", "C:\\game")]
+    [InlineData("Game", "games/game")]
+    [InlineData("Game", "ga*me")]
+    [InlineData("roblox", "other")]
+    [InlineData("Other", "robloxplayerbeta.exe")]
+    public void BadAppIsRefused(string name, string processName)
+    {
+        var c = _pc.Install();
+
+        Assert.Throws<ArgumentException>(() => c.AddApp(name, processName));
+
+        Assert.Single(c.Settings.Apps);
+    }
+
+    [Theory]
+    [InlineData("system"), InlineData("Registry"), InlineData("smss"), InlineData("csrss")]
+    [InlineData("wininit"), InlineData("winlogon"), InlineData("services"), InlineData("lsass")]
+    [InlineData("svchost"), InlineData("fontdrvhost"), InlineData("dwm"), InlineData(" Explorer.exe ")]
+    [InlineData("sihost"), InlineData("LogonUI"), InlineData("taskhostw"), InlineData("ctfmon")]
+    [InlineData("KidsPc.Service"), InlineData("kidspccover.exe")]
+    public void WindowsAndOwnProcessesCannotBeBlocked(string processName)
+    {
+        var c = _pc.Install();
+
+        Assert.Throws<ArgumentException>(() => c.AddApp("Game", processName));
+    }
+
+    [Fact]
+    public void UnknownAppIdThrows()
+    {
+        var c = _pc.Install();
+
+        Assert.Throws<KeyNotFoundException>(() => c.SetAppBlocked("nope", true));
+        Assert.Throws<KeyNotFoundException>(() => c.RemoveApp("nope"));
+    }
+
+    [Fact]
+    public void ChangingPinEndsSessions()
+    {
+        var c = _pc.Install();
+        c.AddSession(new("token-hash", In(60)));
+
+        Assert.False(c.ChangePin(TestPc.WrongPin, "222222", "pc"));
+        Assert.True(c.HasSession("token-hash"));
+
+        Assert.True(c.ChangePin(TestPc.Pin, "222222", "pc"));
+
+        Assert.False(c.HasSession("token-hash"));
+        Assert.Empty(c.State.Sessions);
+        Assert.Empty(c.State.PinFailures);
+        var restarted = _pc.Restart();
+        Assert.Equal(PinResult.Ok, restarted.CheckPin("222222", "pc"));
+        Assert.Equal(PinResult.Wrong, restarted.CheckPin(TestPc.Pin, "pc"));
+    }
+
+    [Fact]
+    public void ExpiredSessionsAreIgnoredAndPruned()
+    {
+        var c = _pc.Install();
+        c.AddSession(new("old", In(10)));
+        Assert.True(_pc.Restart().HasSession("old"));
+        Assert.False(c.HasSession("other"));
+
+        _pc.Advance(10);
+        Assert.False(c.HasSession("old"));
+        c.AddSession(new("new", In(60)));
+
+        Assert.Equal("new", Assert.Single(c.State.Sessions).TokenHash);
+    }
+
+    [Fact]
+    public void ObserveHomeSavesOnlyWhenAwayLockedChanges()
+    {
+        var c = _pc.Install();
+        File.Delete(_pc.StateFile);
+
+        Assert.Equal(0, CountChanges(c, () => c.ObserveHome(true)));
+        Assert.Equal(0, CountChanges(c, () => c.ObserveHome(false)));
+        Assert.False(File.Exists(_pc.StateFile));
+
+        Assert.Equal(1, CountChanges(c, () => GoAway(c, _pc)));
+        Assert.True(_pc.Restart().State.AwayLocked);
+        Assert.Equal(1, CountChanges(c, () => c.ObserveHome(true)));
+        Assert.False(_pc.Restart().State.AwayLocked);
+    }
+
+    [Fact]
+    public void ActionTakesEffectWhenSavingFails()
+    {
+        var c = _pc.Install();
+        Directory.CreateDirectory(_pc.StateFile + ".tmp"); // the temporary file cannot be created
+        var changes = 0;
+        c.Changed += () => changes++;
+
+        Assert.ThrowsAny<Exception>(c.LockNow);
+        Assert.ThrowsAny<Exception>(() => c.CheckPin(TestPc.WrongPin, "pc"));
+
+        Assert.True(c.Current.Locked);
+        Assert.Equal(1, c.State.PinFailures["pc"].Count);
+        Assert.Equal(2, changes);
+    }
+
+    [Fact]
+    public void ChangedIsRaisedOutsideTheLock()
+    {
+        var c = _pc.Install();
+        var readFromAnotherThread = false;
+        c.Changed += () => readFromAnotherThread = Task.Run(() => c.Current).Wait(TimeSpan.FromSeconds(5));
+
+        c.LockNow();
+
+        Assert.True(readFromAnotherThread);
+    }
+}
