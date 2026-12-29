@@ -14,8 +14,8 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 ## Status
 
 - Tasks 1-5 are built and reviewed. The user approved the control page as it is.
-- **Do not start Task 6 until the user reports the result of `WINDOWS-TRIAL.md`.** If the lock screen does not work as
-  planned, Task 6 has to be built differently. Nothing has run on Windows yet.
+- The lock screen trial passed on the kids' PC on 2026-12-29 (one monitor). Task 6 is in progress. Nothing else has run on
+  Windows yet.
 
 ## Build and test (on the Mac)
 

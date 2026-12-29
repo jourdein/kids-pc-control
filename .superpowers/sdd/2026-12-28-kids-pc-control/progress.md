@@ -84,3 +84,11 @@ Task 5: complete (commits 87a91b3..8c0e148). User approved the control page as i
 Added on request after Task 5: version 0.1.0 (Directory.Build.props, shown at the bottom of the page), CHANGELOG.md, CLAUDE.md, private GitHub repo jourdein/kids-pc-control (3f0d138, 0a14b88). Controller-made; include in the final whole-branch review.
 Ruling: this file is tracked in git although its folder is ignored (added with -f), so commit it whenever it changes — the user asked for the notes to be in the repo.
 The user asked for v0.1.0 as a pre-release and for the repo to be public (2026-12-29). The trial zip was rebuilt with PathMap, so no Mac folder names are in it.
+Windows trial PASSED on 2026-12-29: two runs, all five checks ticked by the user, log clean (locked in 1.0-1.7 s, focus on the PIN box, Default back after 60 s). One 1920x1080 monitor only; several monitors and a full-screen game are untested, so check both in Task 9.
+User approved starting Task 6 on 2026-12-29. LICENSE, its CHANGELOG line and the ticks in WINDOWS-TRIAL.md stay uncommitted at the user's wish.
+Ruling: enforcer logic goes in KidsPc.Core behind an interface — it can then be tested on the Mac — small move if wrong.
+Ruling: a cover with no service for 2 minutes releases — never locked out for good; kids cannot stop the service — a dead service means no lock.
+Ruling: with damaged settings, local Administrators are exempt and there is no PIN box — the exempt list cannot be read — a kid with an administrator account would be exempt, which setup already forbids.
+Ruling: the cover verifies the pipe's server is SYSTEM in session 0 — a kid could create the pipe first and catch the PIN — small check.
+Ruling: warnings give the real minutes left — a break can be added 2 minutes ahead — wording only.
+Ruling: add `KidsPc.Service.exe trial` — starting the lock from a service is the next unproven step, and testing it before Tasks 7-8 is cheap — some extra code to remove later.
