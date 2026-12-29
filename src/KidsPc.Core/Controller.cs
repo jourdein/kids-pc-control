@@ -41,6 +41,9 @@ public class Controller
     // Set while what is in memory may not be on disk.
     private bool _unsaved;
 
+    // Set by a failed save, for the call that made it to report once the lock is released.
+    private Exception? _saveFailure;
+
     /// <exception cref="InvalidOperationException">Nothing has been saved yet.</exception>
     public Controller(StateStore store, TimeProvider clock)
     {
@@ -55,6 +58,11 @@ public class Controller
     /// cannot replace a call's result or hide a failure to save, or stop the other handlers.
     /// </summary>
     public event Action? Changed;
+
+    /// <summary>
+    /// Raised like <see cref="Changed"/> after a save fails, including when the call does not throw.
+    /// </summary>
+    public event Action<Exception>? SaveFailed;
 
     public Settings Settings
     {
@@ -309,7 +317,15 @@ public class Controller
     private void Save()
     {
         _unsaved = true;
-        _store.Save(_settings, _state);
+        try
+        {
+            _store.Save(_settings, _state);
+        }
+        catch (Exception e)
+        {
+            _saveFailure = e;
+            throw;
+        }
         _unsaved = false;
     }
 
@@ -345,6 +361,7 @@ public class Controller
     private T Run<T>(Func<T> action, bool retrySave = true)
     {
         var changed = false;
+        Exception? saveFailure = null;
         try
         {
             lock (_lock)
@@ -360,23 +377,26 @@ public class Controller
                 finally
                 {
                     changed = !ReferenceEquals(settings, _settings) || !ReferenceEquals(state, _state);
+                    (saveFailure, _saveFailure) = (_saveFailure, null);
                 }
             }
         }
         finally
         {
             if (changed)
-                RaiseChanged();
+                Raise(Changed, handler => handler());
+            if (saveFailure is not null)
+                Raise(SaveFailed, handler => handler(saveFailure));
         }
     }
 
-    private void RaiseChanged()
+    private static void Raise<T>(T? handlers, Action<T> call) where T : Delegate
     {
-        foreach (var handler in Delegate.EnumerateInvocationList(Changed))
+        foreach (var handler in Delegate.EnumerateInvocationList(handlers))
         {
             try
             {
-                handler();
+                call(handler);
             }
             catch (Exception)
             {
