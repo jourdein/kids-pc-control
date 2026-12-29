@@ -2,6 +2,12 @@
 
 Versions follow [semver](https://semver.org). The number is set in `Directory.Build.props`.
 
+## Unreleased
+
+- Lock screen with a working PIN, warnings before a lock, and the Windows service that runs them.
+- The lock covers extra desktops, and falls back to the Windows sign-in screen if it cannot stay in front.
+- Service trial for Windows (`WINDOWS-SERVICE-TRIAL.md`). Not yet run on a Windows PC.
+
 ## 0.1.0 - 2026-12-29 (pre-release)
 
 - Lock rules: lock now, lock timer, weekly breaks, temporary unlock, and locking when away from home Wi-Fi.

@@ -92,3 +92,17 @@ Ruling: with damaged settings, local Administrators are exempt and there is no P
 Ruling: the cover verifies the pipe's server is SYSTEM in session 0 — a kid could create the pipe first and catch the PIN — small check.
 Ruling: warnings give the real minutes left — a break can be added 2 minutes ahead — wording only.
 Ruling: add `KidsPc.Service.exe trial` — starting the lock from a service is the next unproven step, and testing it before Tasks 7-8 is cheap — some extra code to remove later.
+Task 6: implemented 2d50f71, 97fb0d7, a9f2b0d (Core 253, Web 107, page 27), DONE_WITH_CONCERNS, base 242bf1f. Review dispatched.
+Task 6 review 1: Needs fixes. Important: 1 (plan-mandated) the lock only replaces a desktop named Default, so a tool such as Sysinternals Desktops gets past it; 2 slow or hung starts more than 15 s apart never reach the disconnect fallback. Fix round 1 sent with minors 1-4.
+Ruling: while locked, cover every input desktop except KidsPcLock and Winlogon, Screen-saver included — a kid can use any name — supersedes the plan's "if Default has become active"; costs a screen saver not showing during a lock.
+Ruling: if the lock cannot be kept in front, or its windows repeatedly fail, go to the disconnect fallback without the 30-second window — a lock that is up in name only is worse than the sign-in screen — a false alarm sends the kids to the sign-in screen until a parent unlocks from the phone.
+Ruling: damaged settings on a test install do not unlock after 2 minutes — TestMode cannot be read; administrators are exempt — the parent signs in with their own account.
+Carry to Task 8: %ProgramData%\KidsPc may already exist with a kid as owner or with links in it; take ownership and check, not only set permissions on a new folder.
+Carry to Task 9: test the lock with Sysinternals Desktops running.
+Task 6: round 1 fixes in a2d60ee (Core 298, Web 107); re-review dispatched. Ctrl+Alt+Del left no trace in the first trial's log, so the new trial must leave that screen up for 10 s.
+Task 6: fix round 1/5 (5 addressed, 1 open — LockDesktop.ExitCode drops the worker's NotShown code after ready; commits a9f2b0d..a2d60ee). Fix round 2 sent, with the two minor watch gaps (LeaveWatch and FrontWatch around Winlogon visits) since they are in the same new code.
+Task 6: round 2 fixes in ca8aeec (Core 319, Web 107); re-review dispatched.
+Task 6: fix round 2/5 (3 addressed, 0 open; commits a2d60ee..ca8aeec)
+Task 6: complete (commits 242bf1f..ca8aeec, review clean). Core 319, Web 107, page 27; build 0 warnings.
+Task 6: minor (deferred): a purpose-written program can stay under the push limits and get about 15-20 s a minute; comment on CoverExit.NotShown; the desktop can show for 1-3 s after switching back to a session without a cover; warnings may not show over an exclusive full-screen game.
+STOPPED before Task 7: waiting for the user's result of WINDOWS-SERVICE-TRIAL.md, above all Ctrl+Alt+Del held for 10 s.

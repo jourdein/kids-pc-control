@@ -13,9 +13,9 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 
 ## Status
 
-- Tasks 1-5 are built and reviewed. The user approved the control page as it is.
-- The lock screen trial passed on the kids' PC on 2026-12-29 (one monitor). Task 6 is in progress. Nothing else has run on
-  Windows yet.
+- Tasks 1-6 are built and reviewed. The user approved the control page as it is.
+- The first lock screen trial passed on the kids' PC on 2026-12-29 (one monitor). Task 6's code has not run on Windows.
+- **Do not start Task 7 until the user reports the result of `WINDOWS-SERVICE-TRIAL.md`.**
 
 ## Build and test (on the Mac)
 
@@ -28,10 +28,11 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 
 ## Layout
 
-- `src/KidsPc.Core`: rules, PIN and saved state. No Windows code. Only `Controller` changes state.
+- `src/KidsPc.Core`: rules, PIN and saved state. No Windows code. Only `Controller` changes state. Put new
+  logic here, where it can be tested on the Mac.
 - `src/KidsPc.Web`: the API and the page (`wwwroot`, embedded in the DLL).
 - `src/KidsPc.Cover`: the lock screen (WPF), on its own Windows desktop.
-- `src/KidsPc.Service`: the Windows service, a placeholder until Task 6.
+- `src/KidsPc.Service`: the Windows service. A thin layer over `Enforcer` in Core, which decides what happens each second.
 
 ## Keep true
 
