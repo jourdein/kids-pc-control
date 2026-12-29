@@ -1,2 +1,34 @@
-Console.Error.WriteLine("KidsPc.Service: not implemented yet.");
-return 1;
+using System.Diagnostics;
+using System.Security.Principal;
+using KidsPc.Core;
+using KidsPc.Service;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
+
+if (args is ["trial"])
+{
+    if (IsSystemInSessionZero()) return await ServiceTrial.RunAsync();
+    Console.Error.WriteLine($"The trial must run as SYSTEM, without -i. From an administrator prompt: psexec -s \"{Environment.ProcessPath}\" trial");
+    return 1;
+}
+
+if (args is not [] || !WindowsServiceHelpers.IsWindowsService())
+{
+    Console.Error.WriteLine("KidsPc.Service runs as a Windows service. To try the lock screen, use: trial");
+    return 1;
+}
+
+HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+builder.Services.AddWindowsService(options => options.ServiceName = "KidsPc");
+builder.Services.AddHostedService(_ => new LockService(ServiceFolder.Path, LockService.OpenLog()));
+await builder.Build().RunAsync();
+return 0;
+
+// The lock screen only trusts a service in session 0.
+static bool IsSystemInSessionZero()
+{
+    using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+    using Process self = Process.GetCurrentProcess();
+    return identity.IsSystem && self.SessionId == 0;
+}
