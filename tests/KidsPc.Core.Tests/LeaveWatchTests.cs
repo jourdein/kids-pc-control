@@ -43,6 +43,15 @@ public class LeaveWatchTests
     }
 
     [Fact]
+    public void ShortVisitsToTheSignInScreenDoNotHoldItUp()
+    {
+        See(4, "Desktop 2");
+        Assert.False(See(1, "Winlogon"));
+
+        Assert.True(See(2, "Desktop 2"));
+    }
+
+    [Fact]
     public void SleepingDoesNotCount()
     {
         See(1, null);

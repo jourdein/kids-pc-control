@@ -15,18 +15,29 @@ public sealed class LeaveWatch(TimeProvider clock)
     private TimeSpan _elsewhere;
 
     /// <summary>
-    /// True after 5 seconds in a row on a desktop that is neither the lock, nor the sign-in desktop, which can
-    /// return to the lock. While the session is switched away nobody can tell which one will show.
+    /// True after 5 seconds on a desktop that is neither the lock, nor the sign-in desktop, which can return to
+    /// the lock. Time on the sign-in desktop is taken off again, not to be held up by short visits there. While
+    /// the session is switched away nobody can tell which one will show.
     /// </summary>
     public bool MayLeave(string? active, bool sessionActive)
     {
         var now = clock.GetTimestamp();
         var step = clock.GetElapsedTime(_lookedAt, now);
         _lookedAt = now;
-        if (!sessionActive || active is DesktopRules.LockName or DesktopRules.SignInName)
+        if (step > LongestStep)
+            step = LongestStep;
+
+        if (!sessionActive || active == DesktopRules.LockName)
+        {
             _elsewhere = TimeSpan.Zero;
-        else
-            _elsewhere += step < LongestStep ? step : LongestStep;
+            return false;
+        }
+        if (active == DesktopRules.SignInName)
+        {
+            _elsewhere = _elsewhere > step ? _elsewhere - step : TimeSpan.Zero;
+            return false;
+        }
+        _elsewhere += step;
         return _elsewhere >= LongestWait;
     }
 }

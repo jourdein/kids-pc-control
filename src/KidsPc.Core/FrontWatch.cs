@@ -2,7 +2,8 @@ namespace KidsPc.Core;
 
 /// <summary>
 /// Notices when the lock desktop does not stay in front: when it has been behind something else for 5
-/// seconds, or has been pushed away 5 times within a minute.
+/// seconds, or has been pushed away 5 times within a minute. Time in front, or on the sign-in screen, wears
+/// the 5 seconds down instead of clearing them, or a program could hide between short visits there.
 /// </summary>
 public sealed class FrontWatch(TimeProvider clock)
 {
@@ -38,24 +39,24 @@ public sealed class FrontWatch(TimeProvider clock)
             step = LongestStep;
         _lookedAt = now;
 
-        if (active == DesktopRules.SignInName)
+        if (active is DesktopRules.LockName or DesktopRules.SignInName)
         {
-            // Not simply zero, or a program could hide between two visits to the sign-in screen.
             _behind = _behind > step ? _behind - step : TimeSpan.Zero;
-            _wasInFront = false;
+            _wasInFront = active == DesktopRules.LockName;
             return false;
         }
-        if (active == DesktopRules.LockName || !sessionActive)
+        if (!sessionActive)
         {
             _behind = TimeSpan.Zero;
-            _wasInFront = active == DesktopRules.LockName;
+            _wasInFront = false;
             return false;
         }
 
         if (_wasInFront)
             _pushes.Add(now);
         _pushes.RemoveAll(push => clock.GetElapsedTime(push, now) > PushWindow);
-        _behind = covered ? TimeSpan.Zero : _behind + step;
+        if (!covered)
+            _behind += step;
         _wasInFront = covered;
         return _behind >= LongestBehind || _pushes.Count >= MostPushes;
     }

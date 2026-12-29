@@ -21,8 +21,6 @@ internal static class LockDesktop
     // Longer than the worker's own limit, for one that is too stuck to keep it.
     private static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(30);
 
-    private enum GuardResult { NeverInFront, WasInFront, KeptBehind }
-
     /// <summary>
     /// Locks until <paramref name="stop"/> is cancelled or the worker exits, then restores the Default desktop.
     /// The worker is this exe started with <paramref name="workerArguments"/>; it must call <see cref="LockWorker.Run"/>.
@@ -78,17 +76,8 @@ internal static class LockDesktop
                 CoverLog.Write($"CloseDesktop({LockName}): {Result(closed)}");
             }
         }
-        return (int)ExitCode(ready, guarded, workerExit);
+        return (int)CoverExit.From(ready, guarded, workerExit);
     }
-
-    private static uint ExitCode(bool ready, GuardResult guarded, uint? workerExit) => (ready, guarded, workerExit) switch
-    {
-        (false, _, _) => CoverExit.NotShown,
-        (_, GuardResult.KeptBehind, _) => CoverExit.NotInFront,
-        (_, _, CoverExit.Hung) => CoverExit.Hung,
-        (_, GuardResult.WasInFront, CoverExit.Ended) => CoverExit.Ended,
-        _ => CoverExit.Failed,
-    };
 
     /// <summary>Waits a short while for an earlier lock desktop to go. <see cref="Supervise"/> refuses if it stays.</summary>
     public static void WaitUntilGone(TimeSpan limit, CancellationToken stop)

@@ -51,8 +51,45 @@ public class FrontWatchTests
     public void BeingInFrontAgainStartsTheTimeAgain()
     {
         SeeFor(Seconds(4), null);
-        See(Lock);
+        SeeFor(Seconds(4), Lock);
         SeeFor(Seconds(4), null);
+
+        Assert.False(_failed);
+    }
+
+    [Fact]
+    public void ShortVisitsToTheLockDoNotExcuseADesktopThatCannotBeRead()
+    {
+        // Leaving by way of the sign-in screen is not a push, so only the time behind can tell.
+        for (var i = 0; i < 3; i++)
+        {
+            SeeFor(Seconds(4), null);
+            See("Desktop 2", covered: true);
+            See(Lock);
+            SeeFor(Seconds(1), SignIn);
+        }
+
+        Assert.True(_failed);
+    }
+
+    [Fact]
+    public void OrdinaryUseOfTheSecureScreensIsHarmless()
+    {
+        for (var i = 0; i < 100; i++) // Ctrl+Alt+Del and Cancel, with a gap on the way there and back.
+        {
+            SeeFor(Seconds(1), Lock);
+            See(SignIn);
+            See(null);
+            See("Default", covered: true);
+        }
+        for (var i = 0; i < 100; i++) // Switching user.
+        {
+            See(SignIn);
+            SeeFor(Seconds(3), null, sessionActive: false);
+            See(SignIn);
+            See(null);
+            See("Default", covered: true);
+        }
 
         Assert.False(_failed);
     }

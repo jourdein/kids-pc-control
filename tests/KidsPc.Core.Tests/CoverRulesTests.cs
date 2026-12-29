@@ -18,6 +18,33 @@ public class CoverRulesTests
         Assert.Equal(covered, DesktopRules.ShouldShowLock(active, sessionActive));
 
     [Theory]
+    [InlineData(GuardResult.NeverInFront, CoverExit.Ended, CoverExit.Failed)]
+    [InlineData(GuardResult.NeverInFront, CoverExit.Failed, CoverExit.Failed)]
+    [InlineData(GuardResult.NeverInFront, CoverExit.NotShown, CoverExit.NotShown)]
+    [InlineData(GuardResult.NeverInFront, CoverExit.Hung, CoverExit.Hung)]
+    [InlineData(GuardResult.NeverInFront, 0xE0434352, CoverExit.Failed)]
+    [InlineData(GuardResult.NeverInFront, null, CoverExit.Failed)]
+    [InlineData(GuardResult.WasInFront, CoverExit.Ended, CoverExit.Ended)]
+    [InlineData(GuardResult.WasInFront, CoverExit.Failed, CoverExit.Failed)]
+    [InlineData(GuardResult.WasInFront, CoverExit.NotShown, CoverExit.NotShown)] // Ready, but never answered.
+    [InlineData(GuardResult.WasInFront, CoverExit.Hung, CoverExit.Hung)]
+    [InlineData(GuardResult.WasInFront, 0xE0434352, CoverExit.Failed)]
+    [InlineData(GuardResult.WasInFront, null, CoverExit.Failed)]
+    [InlineData(GuardResult.KeptBehind, CoverExit.Ended, CoverExit.NotInFront)]
+    [InlineData(GuardResult.KeptBehind, CoverExit.Failed, CoverExit.NotInFront)]
+    [InlineData(GuardResult.KeptBehind, CoverExit.NotShown, CoverExit.NotInFront)]
+    [InlineData(GuardResult.KeptBehind, CoverExit.Hung, CoverExit.NotInFront)]
+    [InlineData(GuardResult.KeptBehind, 0xE0434352, CoverExit.NotInFront)]
+    [InlineData(GuardResult.KeptBehind, null, CoverExit.NotInFront)]
+    public void ExitCodeSaysWhatWentWrong(GuardResult guarded, uint? workerExit, uint code)
+    {
+        Assert.Equal(code, CoverExit.From(ready: true, guarded, workerExit));
+
+        // Without windows nothing was shown, whatever else happened.
+        Assert.Equal(CoverExit.NotShown, CoverExit.From(ready: false, guarded, workerExit));
+    }
+
+    [Theory]
     [InlineData("Default", ReleaseStep.Done)]
     [InlineData("Winlogon", ReleaseStep.Wait)]
     [InlineData("KidsPcLock", ReleaseStep.Switch)]
