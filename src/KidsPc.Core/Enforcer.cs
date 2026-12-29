@@ -10,28 +10,40 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
     public const uint EndedBySignOut = 0x40010004;
 
     private const int MostExits = 3;
+    private const int MostBadStarts = 3;
     private static readonly TimeSpan ExitWindow = TimeSpan.FromSeconds(30);
+
+    // Longer than a cover can take to start and then be found hung, so it must have worked in between.
+    private static readonly TimeSpan HealthyTime = TimeSpan.FromMinutes(2);
+
     private static readonly TimeSpan TestModeLimit = TimeSpan.FromMinutes(2);
 
     private readonly Dictionary<uint, SessionStatus> _sessions = [];
     private readonly Dictionary<string, string> _failures = [];
-    private Orders _orders = new(null, null, _ => false);
+    private Orders _orders = new(null, _ => false);
+    private Warning? _warning;
     private long? _lockedSince;
     private bool _adopted;
 
     /// <param name="Lock">What the lock screen shows, or null if the PC is not locked.</param>
-    /// <param name="Warning">The warning due now, if any.</param>
-    private sealed record Orders(CoverView? Lock, Warning? Warning, Func<UserSession, bool> IsExempt);
+    private sealed record Orders(CoverView? Lock, Func<UserSession, bool> IsExempt);
 
     /// <summary>What has happened in one session.</summary>
     private sealed class SessionStatus
     {
         public long LogonId { get; set; }
         public ICover? Cover { get; set; }
+        public long CoverSince { get; set; }
         public bool StopRequested { get; set; }
 
         /// <summary>When the cover ended without being asked to, or could not start.</summary>
         public List<long> Exits { get; } = [];
+
+        /// <summary>
+        /// How often in a row the cover was never shown or hung. On a slow PC that can take too long for
+        /// <see cref="Exits"/>.
+        /// </summary>
+        public int BadStarts { get; set; }
 
         /// <summary>The cover does not stay up, so the session is disconnected until the lock ends.</summary>
         public bool Disconnecting { get; set; }
@@ -40,11 +52,16 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
         public HashSet<DateTimeOffset> Warned { get; } = [];
     }
 
+    /// <summary>Works out the warning due now.</summary>
+    internal Func<Snapshot, Warning?> WarningFor { get; init; } = LockTexts.WarningFor;
+
     public void Tick()
     {
         Step("Loading the settings", loader.Tick);
         Step("Unlocking in test mode", UnlockInTestMode);
         Step("Applying the rules", () => _orders = Decide()); // On failure the last orders stand.
+        _warning = null;
+        Step("Working out the warning", () => _warning = loader.Controller is { } c ? WarningFor(c.Snapshot()) : null);
         if (!_adopted)
             Step("Looking for running lock screens", Adopt);
 
@@ -95,14 +112,13 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
     private Orders Decide()
     {
         if (loader.Controller is not { } controller)
-            return new(loader.Damaged ? LockTexts.Damaged : null, null, s => s.IsAdministrator);
+            return new(loader.Damaged ? LockTexts.Damaged : null, s => s.IsAdministrator);
 
         var now = controller.Snapshot();
         return new(
             now.Decision.Locked
                 ? LockTexts.ForLock(now.Settings, now.Decision, PinDesk.PausedUntil(controller))
                 : null,
-            LockTexts.WarningFor(now),
             s => now.Settings.ExemptSids.Contains(s.Sid, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -118,6 +134,7 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
                 continue;
             }
             status.Cover = cover;
+            status.CoverSince = clock.GetTimestamp();
             status.StopRequested = false;
             log.Write($"Session {cover.SessionId}: took over a running lock screen.");
         }
@@ -138,9 +155,8 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
         {
             // Someone else, so what happened before they signed in does not count.
             NoteExit(session.Id, status);
-            status.Exits.Clear();
+            ForgetFailures(status);
             status.Warned.Clear();
-            status.Disconnecting = false;
             status.LogonId = session.LogonId;
         }
         NoteExit(session.Id, status);
@@ -152,11 +168,10 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
             return;
         }
 
-        status.Exits.Clear();
-        status.Disconnecting = false;
+        ForgetFailures(status);
         if (status.Cover is not null)
             RequestStop(status);
-        if (_orders.Warning is { } warning && session.IsActive && !exempt)
+        if (_warning is { } warning && session.IsActive && !exempt)
             Warn(session, status, warning);
     }
 
@@ -165,7 +180,7 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
         windows.ShowOnCover(session.Id, view);
 
         status.Exits.RemoveAll(exit => clock.GetElapsedTime(exit) > ExitWindow);
-        if (!status.Disconnecting && status.Exits.Count >= MostExits)
+        if (!status.Disconnecting && (status.Exits.Count >= MostExits || status.BadStarts >= MostBadStarts))
         {
             status.Disconnecting = true;
             log.Write($"Session {session.Id}: the lock screen does not stay up; disconnecting instead.");
@@ -192,6 +207,7 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
         {
             status.StopRequested = false;
             status.Cover = windows.StartCover(id);
+            status.CoverSince = clock.GetTimestamp();
             log.Write($"Session {id}: lock screen started.");
         }
         catch
@@ -236,11 +252,37 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
         if (status.Cover is not { ExitCode: { } code } cover)
             return;
         if (!status.StopRequested && code != EndedBySignOut)
-            status.Exits.Add(clock.GetTimestamp());
+            CountExit(id, status, code);
         log.Write($"Session {id}: lock screen ended with code 0x{code:X}{(status.StopRequested ? ", as asked" : "")}.");
         status.Cover = null;
         status.StopRequested = false;
         cover.Dispose();
+    }
+
+    private void CountExit(uint id, SessionStatus status, uint code)
+    {
+        if (code != CoverExit.NotShown && clock.GetElapsedTime(status.CoverSince) >= HealthyTime)
+            status.BadStarts = 0;
+        switch (code)
+        {
+            case CoverExit.NotShown or CoverExit.Hung:
+                status.BadStarts++;
+                break;
+            case CoverExit.NotInFront:
+                status.Disconnecting = true;
+                log.Write($"Session {id}: the lock screen does not stay in front; disconnecting instead.");
+                break;
+            default:
+                status.Exits.Add(clock.GetTimestamp());
+                break;
+        }
+    }
+
+    private static void ForgetFailures(SessionStatus status)
+    {
+        status.Exits.Clear();
+        status.BadStarts = 0;
+        status.Disconnecting = false;
     }
 
     /// <summary>Runs one step, logging a failure once however often it repeats.</summary>

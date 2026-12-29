@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
 using KidsPc.Core;
 using static KidsPc.Core.DesktopRules;
 using static KidsPc.Cover.NativeMethods;
@@ -50,6 +52,23 @@ internal static class InputDesktop
         return name;
     }
 
+    /// <summary>
+    /// False if this session is switched away or disconnected, or if Windows will not say. The desktop found
+    /// then is only the one that will show when it comes back.
+    /// </summary>
+    public static bool SessionIsActive()
+    {
+        if (!WTSQuerySessionInformation(IntPtr.Zero, WTS_CURRENT_SESSION, WTSConnectState, out IntPtr buffer, out _))
+        {
+            CoverLog.WriteChanged("WTSQuerySessionInformation", Result(false));
+            return false;
+        }
+        int state = Marshal.ReadInt32(buffer);
+        WTSFreeMemory(buffer);
+        CoverLog.WriteChanged("Session state", state.ToString(CultureInfo.InvariantCulture));
+        return state == WTSActive;
+    }
+
     public static string? GetName(IntPtr desktop)
     {
         var name = new char[256];
@@ -65,9 +84,10 @@ internal static class InputDesktop
     /// Keeps returning to Default until it is confirmed active. There is no time limit on purpose: someone may
     /// lock Windows and walk away, and must not come back to an empty lock desktop with nothing left to end it.
     /// </summary>
-    public static void WaitForDefault(Func<bool> keepWaiting)
+    /// <param name="keepWaiting">Given the active desktop, whether to go on.</param>
+    public static void WaitForDefault(Func<string?, bool> keepWaiting)
     {
-        while (GetName() is var active && DesktopRules.NextRelease(active) != ReleaseStep.Done && keepWaiting())
+        while (GetName() is var active && DesktopRules.NextRelease(active) != ReleaseStep.Done && keepWaiting(active))
         {
             CoverLog.WriteChanged("Waiting for Default; active desktop", active ?? "unknown");
             Release();

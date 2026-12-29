@@ -180,18 +180,156 @@ public sealed class EnforcerTests : IDisposable
         Assert.Equal([1u, 1u, 1u], _windows.Disconnected);
     }
 
-    [Fact]
-    public void EndsFurtherApartDoNotDisconnect()
+    [Theory]
+    [InlineData(CoverExit.Ended)]
+    [InlineData(CoverExit.Failed)]
+    [InlineData(0xE0434352)] // A supervisor that crashed.
+    public void OtherEndsFurtherApartDoNotDisconnect(uint code)
     {
         InstallLocked();
         for (var i = 0; i < 6; i++)
         {
-            ExitCover();
+            ExitCover(code);
             Tick(16);
         }
 
         Assert.Equal(7, _windows.Started.Count);
         Assert.Empty(_windows.Disconnected);
+    }
+
+    [Theory]
+    [InlineData(CoverExit.NotShown, 16)]
+    [InlineData(CoverExit.NotShown, 20)]
+    [InlineData(CoverExit.NotShown, 200)]
+    [InlineData(CoverExit.Hung, 16)]
+    [InlineData(CoverExit.Hung, 20)]
+    [InlineData(CoverExit.Hung, 70)]
+    public void ThreeBadStartsInARowDisconnectHoweverFarApart(uint code, int seconds)
+    {
+        InstallLocked();
+        for (var i = 0; i < 2; i++)
+        {
+            Tick(seconds);
+            ExitCover(code);
+            Tick();
+        }
+        Assert.Empty(_windows.Disconnected);
+
+        Tick(seconds);
+        ExitCover(code);
+        Tick();
+
+        Assert.Equal(3, _windows.Started.Count);
+        Assert.Single(_windows.Disconnected);
+    }
+
+    [Fact]
+    public void NotShownAndHungCountTogether()
+    {
+        InstallLocked();
+        foreach (var code in new[] { CoverExit.NotShown, CoverExit.Hung, CoverExit.NotShown })
+        {
+            Tick(20);
+            ExitCover(code);
+            Tick();
+        }
+
+        Assert.Single(_windows.Disconnected);
+    }
+
+    [Theory]
+    [InlineData(CoverExit.Hung)]
+    [InlineData(CoverExit.Failed)]
+    public void CoverThatWorkedForAWhileStartsTheCountAgain(uint code)
+    {
+        InstallLocked();
+        for (var i = 0; i < 2; i++)
+        {
+            Tick(20);
+            ExitCover(CoverExit.NotShown);
+            Tick();
+        }
+
+        Tick(120);
+        ExitCover(code);
+        Tick();
+        Tick(20);
+        ExitCover(CoverExit.NotShown);
+        Tick();
+
+        Assert.Empty(_windows.Disconnected);
+        Assert.Null(LastCover.ExitCode);
+    }
+
+    [Fact]
+    public void UnlockingStartsTheCountOfBadStartsAgain()
+    {
+        var c = InstallLocked();
+        for (var i = 0; i < 2; i++)
+        {
+            Tick(20);
+            ExitCover(CoverExit.NotShown);
+            Tick();
+        }
+        c.Unlock(15);
+        Tick();
+        ExitCover(CoverExit.Ended);
+        Tick();
+        c.LockNow();
+        Tick(20);
+        ExitCover(CoverExit.NotShown);
+        Tick();
+
+        Assert.Empty(_windows.Disconnected);
+    }
+
+    [Fact]
+    public void CoverThatCannotStayInFrontDisconnectsAtOnce()
+    {
+        var c = InstallLocked();
+        Tick(300);
+        ExitCover(CoverExit.NotInFront);
+        Tick(2);
+        Assert.Single(_windows.Started);
+        Assert.Equal([1u, 1u], _windows.Disconnected);
+
+        c.Unlock(15);
+        Tick();
+        c.LockNow();
+        Tick();
+        Assert.Equal(2, _windows.Started.Count);
+        Assert.Equal(2, _windows.Disconnected.Count);
+    }
+
+    [Fact]
+    public void CoverPushedAwayInAnEarlierLogonDoesNotDisconnectTheNext()
+    {
+        InstallLocked();
+        ExitCover(CoverExit.NotInFront);
+        _windows.SignedIn.Clear();
+        SignIn(1, logonId: 99);
+
+        Tick();
+
+        Assert.Empty(_windows.Disconnected);
+        Assert.Equal(2, _windows.Started.Count);
+    }
+
+    [Fact]
+    public void WarningThatCannotBeWorkedOutDoesNotStopALock()
+    {
+        var enforcer = new Enforcer(_loader, _windows, _pc.Clock, _log)
+        {
+            WarningFor = _ => throw new InvalidOperationException("no warning"),
+        };
+        _pc.Store.Save(TestPc.Settings, TestPc.Idle);
+        enforcer.Tick();
+        _loader.Controller!.LockNow();
+
+        enforcer.Tick();
+
+        Assert.Single(_windows.Started);
+        Assert.Contains("no warning", Log);
     }
 
     [Fact]

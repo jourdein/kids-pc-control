@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Input;
 using KidsPc.Core;
 
 namespace KidsPc.Cover;
@@ -47,15 +48,14 @@ public partial class LockWindow : Window
         bool canType = view.CanEnterPin && view.PinPausedUntil is null;
         bool canTypeAgain = canType && !PinBox.IsEnabled;
         PinBox.IsEnabled = canType;
-        if (canTypeAgain) PinBox.Focus(); // It lost the keyboard when it was disabled.
+        // It lost the keyboard when it was disabled. Only one monitor can have the keyboard; on the others the box
+        // is ready for when the window is activated.
+        if (canTypeAgain && IsActive) PinBox.Focus();
+        else if (canTypeAgain) FocusManager.SetFocusedElement(this, PinBox);
         EnableButtons();
     }
 
-    public void Display(PinReply reply)
-    {
-        ShowMessage(LockTexts.ForReply(reply));
-        if (reply.PausedUntil is not null) Display(_view with { PinPausedUntil = reply.PausedUntil });
-    }
+    public void Display(PinReply reply) => ShowMessage(LockTexts.ForReply(reply));
 
     private void ShowMessage(string text) => Message.Text = text.Length == 0 ? " " : text;
 

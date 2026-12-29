@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using KidsPc.Core;
 using static KidsPc.Core.DesktopRules;
 using static KidsPc.Cover.NativeMethods;
 using static KidsPc.Cover.Win32Error;
@@ -15,29 +16,40 @@ namespace KidsPc.Cover;
 internal static class LockDesktop
 {
     private const string SystemOnly = "O:SYD:P(A;;GA;;;SY)";
+    private static readonly TimeSpan WorkerExitLimit = TimeSpan.FromSeconds(5);
+
+    // Longer than the worker's own limit, for one that is too stuck to keep it.
+    private static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(30);
+
+    private enum GuardResult { NeverInFront, WasInFront, KeptBehind }
 
     /// <summary>
     /// Locks until <paramref name="stop"/> is cancelled or the worker exits, then restores the Default desktop.
     /// The worker is this exe started with <paramref name="workerArguments"/>; it must call <see cref="LockWorker.Run"/>.
     /// After a stop it has 5 seconds to exit by itself. Returns only once Default is confirmed active, however
-    /// long the sign-in desktop is showing. Returns 0 only if the lock was shown and ended normally.
+    /// long the sign-in desktop is showing, unless a program keeps some other desktop in front; see
+    /// <see cref="LeaveWatch"/>. Returns a <see cref="CoverExit"/> code, which is 0 only if the lock was shown
+    /// and ended normally.
     /// </summary>
     public static int Supervise(string workerArguments, CancellationToken stop)
     {
         IntPtr lockDesktop = IntPtr.Zero;
         ProcessWaitHandle? worker = null;
-        using var ready = new ManualResetEvent(false);
-        bool ok = false;
+        using var windowsReady = new ManualResetEvent(false);
+        bool ready = false;
+        GuardResult guarded = GuardResult.NeverInFront;
+        uint? workerExit = null;
         try
         {
             lockDesktop = CreateLockDesktop();
-            worker = WorkerProcess.Start(workerArguments, ready);
+            worker = WorkerProcess.Start(workerArguments, windowsReady);
 
             // Switch only once every window exists, so a failure or hang there never hides the real desktop.
-            if (WaitHandle.WaitAny([stop.WaitHandle, worker, ready]) == 2)
+            ready = WaitHandle.WaitAny([stop.WaitHandle, worker, windowsReady], ReadyLimit) == 2;
+            if (ready)
             {
-                ok = Guard(lockDesktop, worker, stop);
-                if (!ok) CoverLog.Write("The lock was never shown.");
+                guarded = Guard(lockDesktop, worker, stop);
+                if (guarded == GuardResult.NeverInFront) CoverLog.Write("The lock was never shown.");
             }
             else
             {
@@ -47,26 +59,36 @@ internal static class LockDesktop
         catch (Exception ex)
         {
             CoverLog.Write($"Lock failed: {ex}");
-            ok = false;
         }
         finally
         {
             InputDesktop.Release();
             if (worker is not null)
             {
-                if (!WorkerProcess.End(worker)) ok = false;
+                // Only a worker that was told to stop, or is stopping by itself, needs time for it.
+                workerExit = WorkerProcess.End(worker, guarded == GuardResult.KeptBehind ? TimeSpan.Zero : WorkerExitLimit);
                 worker.Dispose();
             }
             // Keep the lock desktop until Default is back, so Windows always has a desktop to return to.
-            InputDesktop.WaitForDefault(() => true);
+            var watch = new LeaveWatch(TimeProvider.System);
+            InputDesktop.WaitForDefault(active => !watch.MayLeave(active, InputDesktop.SessionIsActive()));
             if (lockDesktop != IntPtr.Zero)
             {
                 bool closed = CloseDesktop(lockDesktop);
                 CoverLog.Write($"CloseDesktop({LockName}): {Result(closed)}");
             }
         }
-        return ok ? 0 : 1;
+        return (int)ExitCode(ready, guarded, workerExit);
     }
+
+    private static uint ExitCode(bool ready, GuardResult guarded, uint? workerExit) => (ready, guarded, workerExit) switch
+    {
+        (false, _, _) => CoverExit.NotShown,
+        (_, GuardResult.KeptBehind, _) => CoverExit.NotInFront,
+        (_, _, CoverExit.Hung) => CoverExit.Hung,
+        (_, GuardResult.WasInFront, CoverExit.Ended) => CoverExit.Ended,
+        _ => CoverExit.Failed,
+    };
 
     /// <summary>Waits a short while for an earlier lock desktop to go. <see cref="Supervise"/> refuses if it stays.</summary>
     public static void WaitUntilGone(TimeSpan limit, CancellationToken stop)
@@ -75,9 +97,10 @@ internal static class LockDesktop
         while (Exists() && Stopwatch.GetElapsedTime(start) < limit && !stop.WaitHandle.WaitOne(100)) { }
     }
 
-    /// <summary>Keeps the lock showing until stopped. Returns true if it was shown at least once.</summary>
-    private static bool Guard(IntPtr lockDesktop, WaitHandle worker, CancellationToken stop)
+    /// <summary>Keeps the lock showing until stopped, or until it turns out not to stay in front.</summary>
+    private static GuardResult Guard(IntPtr lockDesktop, WaitHandle worker, CancellationToken stop)
     {
+        var watch = new FrontWatch(TimeProvider.System);
         bool shown = false;
         string? previous = DefaultName;
         do
@@ -85,15 +108,18 @@ internal static class LockDesktop
             string? active = InputDesktop.GetName();
             if (active != previous) CoverLog.Write($"Active desktop: {previous ?? "unknown"} -> {active ?? "unknown"}");
 
-            if (ShouldShowLock(active) && SwitchToLock(lockDesktop))
+            bool sessionActive = active is not (LockName or SignInName) && InputDesktop.SessionIsActive();
+            bool covered = ShouldShowLock(active, sessionActive) && SwitchToLock(lockDesktop);
+            if (covered) shown = true;
+            if (watch.Note(active, covered, sessionActive))
             {
-                active = LockName;
-                shown = true;
+                CoverLog.Write($"The lock does not stay in front of {active ?? "a desktop that cannot be read"}; giving up.");
+                return GuardResult.KeptBehind;
             }
-            previous = active;
+            previous = covered ? LockName : active;
         }
-        while (WaitHandle.WaitAny([stop.WaitHandle, worker], InputDesktop.PollInterval) == WaitHandle.WaitTimeout);
-        return shown;
+        while (WaitHandle.WaitAny([stop.WaitHandle, worker], watch.NextLook) == WaitHandle.WaitTimeout);
+        return shown ? GuardResult.WasInFront : GuardResult.NeverInFront;
     }
 
     private static bool SwitchToLock(IntPtr lockDesktop)

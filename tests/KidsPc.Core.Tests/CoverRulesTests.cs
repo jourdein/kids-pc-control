@@ -5,13 +5,17 @@ namespace KidsPc.Core.Tests;
 public class CoverRulesTests
 {
     [Theory]
-    [InlineData("Default", true)]
-    [InlineData("KidsPcLock", false)]
-    [InlineData("Winlogon", false)]
-    [InlineData("Screen-saver", false)]
-    [InlineData(null, false)]
-    public void OnlyTheNormalDesktopIsReplaced(string? active, bool replaced) =>
-        Assert.Equal(replaced, DesktopRules.ShouldShowLock(active));
+    [InlineData("Default", true, true)]
+    [InlineData("Default", false, true)]
+    [InlineData("Desktop 2", true, true)]
+    [InlineData("Screen-saver", true, true)]
+    [InlineData("", true, true)]
+    [InlineData("Desktop 2", false, false)]
+    [InlineData("KidsPcLock", true, false)]
+    [InlineData("Winlogon", true, false)]
+    [InlineData(null, true, false)]
+    public void EveryNamedDesktopButTheSecureOneIsCovered(string? active, bool sessionActive, bool covered) =>
+        Assert.Equal(covered, DesktopRules.ShouldShowLock(active, sessionActive));
 
     [Theory]
     [InlineData("Default", ReleaseStep.Done)]

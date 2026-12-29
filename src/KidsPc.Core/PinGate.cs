@@ -9,7 +9,7 @@ public enum PinResult { Ok, Wrong, Paused }
 internal static class PinGate
 {
     private const int MaxTries = 5;
-    private static readonly TimeSpan Pause = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan Pause = TimeSpan.FromMinutes(5);
 
     // The table is limited to 256 sources, with one of those places kept for the PC itself.
     private const string Pc = "pc";

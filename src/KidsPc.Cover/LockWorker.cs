@@ -63,7 +63,7 @@ internal static class LockWorker
     /// Gives the desktop back and ends this process at once. Not Environment.Exit, which can wait on a hung
     /// thread, nor a crash, which can wait on error reporting.
     /// </summary>
-    public static void Abort(string reason)
+    public static void Abort(string reason, uint exitCode = CoverExit.Failed)
     {
         try
         {
@@ -73,7 +73,7 @@ internal static class LockWorker
         }
         finally
         {
-            TerminateProcess(GetCurrentProcess(), 2);
+            TerminateProcess(GetCurrentProcess(), exitCode);
         }
     }
 
@@ -84,6 +84,6 @@ internal static class LockWorker
     private static void Release()
     {
         InputDesktop.Release();
-        InputDesktop.WaitForDefault(() => SupervisorHasDied);
+        InputDesktop.WaitForDefault(_ => SupervisorHasDied);
     }
 }

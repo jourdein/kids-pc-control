@@ -9,6 +9,7 @@ internal sealed class LockScreen
 {
     private readonly List<LockWindow> _windows = [];
     private readonly ServicePipe _pipe;
+    private readonly PauseHold _pause = new(TimeProvider.System); // UI thread only.
     private volatile CoverView _view = LockTexts.Unexplained;
     private volatile Dispatcher? _dispatcher;
 
@@ -19,7 +20,7 @@ internal sealed class LockScreen
         {
             onServiceHeard();
             _view = view;
-            _dispatcher?.BeginInvoke(() => _windows.ForEach(w => w.Display(_view)));
+            _dispatcher?.BeginInvoke(() => Display(null));
         });
         _ = _pipe.RunAsync();
     }
@@ -29,7 +30,7 @@ internal sealed class LockScreen
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
         var window = new LockWindow();
-        window.Display(_view);
+        window.Display(Current(null));
         window.Tried += OnTried;
         window.Closed += (_, _) => _windows.Remove(window);
         _windows.Add(window);
@@ -39,11 +40,26 @@ internal sealed class LockScreen
     /// <summary>Calls back once the UI thread has time for it.</summary>
     public void PingUi(Action onAnswer) => _dispatcher?.BeginInvoke(DispatcherPriority.Input, onAnswer);
 
+    private void Display(DateTimeOffset? pausedUntil)
+    {
+        CoverView view = Current(pausedUntil);
+        _windows.ForEach(w => w.Display(view));
+    }
+
+    /// <summary>The last view, with the latest pause that it or a reply has told of.</summary>
+    private CoverView Current(DateTimeOffset? pausedUntil)
+    {
+        CoverView view = _view;
+        _pause.Latest(pausedUntil);
+        return view with { PinPausedUntil = _pause.Latest(view.PinPausedUntil) };
+    }
+
     private async void OnTried(PinAttempt attempt)
     {
         _windows.ForEach(w => w.Checking = true);
         PinReply reply = await _pipe.TryPinAsync(attempt);
         _windows.ForEach(w => w.Display(reply));
+        Display(reply.PausedUntil);
         _windows.ForEach(w => w.Checking = false);
     }
 }

@@ -14,7 +14,7 @@ internal static class WorkerProcess
 {
     public const string ReadyVariable = "KIDSPC_READY_HANDLE";
     public const string SupervisorVariable = "KIDSPC_SUPERVISOR_HANDLE";
-    private static readonly TimeSpan ExitLimit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan KillLimit = TimeSpan.FromSeconds(5);
 
     /// <summary>Lets a worker started later use this event. The variable only holds the handle's number.</summary>
     public static void LetWorkerInherit(EventWaitHandle handle, string variable)
@@ -61,23 +61,24 @@ internal static class WorkerProcess
         return worker;
     }
 
-    /// <summary>Returns true if the worker ended by itself with exit code 0.</summary>
-    public static bool End(ProcessWaitHandle worker)
+    /// <summary>Returns its exit code, or null if it had to be terminated.</summary>
+    /// <param name="limit">How long it may take to end by itself.</param>
+    public static uint? End(ProcessWaitHandle worker, TimeSpan limit)
     {
-        if (!worker.WaitOne(ExitLimit))
+        if (!worker.WaitOne(limit))
         {
             bool killed = TerminateProcess(worker.SafeWaitHandle, 3);
-            CoverLog.Write($"Worker overran; TerminateProcess: {Result(killed)}");
-            worker.WaitOne(ExitLimit);
-            return false;
+            CoverLog.Write($"Worker still running; TerminateProcess: {Result(killed)}");
+            worker.WaitOne(KillLimit);
+            return null;
         }
         if (!GetExitCodeProcess(worker.SafeWaitHandle, out uint exitCode))
         {
             CoverLog.Write($"GetExitCodeProcess: {Result(false)}");
-            return false;
+            return null;
         }
         CoverLog.Write($"Worker exit code: 0x{exitCode:X}");
-        return exitCode == 0;
+        return exitCode;
     }
 
     private static SafeWaitHandle InheritedHandle(string variable)

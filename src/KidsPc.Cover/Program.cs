@@ -43,7 +43,7 @@ internal static class Program
         catch (Exception ex)
         {
             CoverLog.Write($"Failed: {ex}");
-            return 1;
+            return (int)CoverExit.NotShown;
         }
     }
 

@@ -12,8 +12,13 @@ public static class DesktopRules
     public const string DefaultName = "Default";
     public const string SignInName = "Winlogon"; // also hosts Ctrl+Alt+Del and UAC prompts
 
-    /// <summary>Only Default is replaced. The sign-in desktop, and anything unknown, is left alone.</summary>
-    public static bool ShouldShowLock(string? active) => active == DefaultName;
+    /// <summary>
+    /// Any program can make a desktop, under any name, so every one is covered but the sign-in desktop.
+    /// One whose name cannot be read is left alone, as it may be that one; <see cref="FrontWatch"/> counts it.
+    /// </summary>
+    /// <param name="sessionActive">False after switching user. Then only Default is covered.</param>
+    public static bool ShouldShowLock(string? active, bool sessionActive) =>
+        active == DefaultName || (sessionActive && active is not (null or LockName or SignInName));
 
     /// <summary>The next step back to Default. The sign-in desktop must not be dismissed on the person's behalf.</summary>
     public static ReleaseStep NextRelease(string? active) => active switch

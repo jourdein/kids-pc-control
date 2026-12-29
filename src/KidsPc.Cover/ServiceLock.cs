@@ -19,8 +19,7 @@ internal static class ServiceLock
     private static readonly TimeSpan ServiceSilenceLimit = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan OldDesktopLimit = TimeSpan.FromSeconds(5);
 
-    // Three failed starts must fit in the 30 seconds in which the service counts them.
-    private static readonly TimeSpan UiStartLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan UiStartLimit = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan UiHangLimit = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(5);
 
@@ -81,8 +80,10 @@ internal static class ServiceLock
                 Volatile.Write(ref uiStarted, true);
                 uiHang.Heard();
             });
-            if (Volatile.Read(ref uiStarted) ? uiHang.IsOver() : uiStart.IsOver())
-                LockWorker.Abort("The windows do not respond; ending so that the service starts again.");
+            if (!Volatile.Read(ref uiStarted) && uiStart.IsOver())
+                LockWorker.Abort("The windows took too long to start.", CoverExit.NotShown);
+            if (Volatile.Read(ref uiStarted) && uiHang.IsOver())
+                LockWorker.Abort("The windows do not respond.", CoverExit.Hung);
 
             if (service.IsOver())
             {

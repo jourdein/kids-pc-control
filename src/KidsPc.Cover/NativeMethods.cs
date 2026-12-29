@@ -16,6 +16,9 @@ internal static class NativeMethods
     public const uint MB_ICONINFORMATION = 0x0040;
     public const uint MB_SETFOREGROUND = 0x00010000;
     public const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;
+    public const uint WTS_CURRENT_SESSION = 0xFFFFFFFF;
+    public const int WTSConnectState = 8;
+    public const int WTSActive = 0;
     public static readonly IntPtr HWND_TOPMOST = new(-1);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -145,4 +148,12 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetNamedPipeServerSessionId(SafeHandle pipe, out uint sessionId);
+
+    /// <summary>Free the buffer with <see cref="WTSFreeMemory"/>. A zero server is this PC.</summary>
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool WTSQuerySessionInformation(IntPtr server, uint sessionId, int infoClass, out IntPtr buffer, out uint bytes);
+
+    [DllImport("wtsapi32.dll")]
+    public static extern void WTSFreeMemory(IntPtr memory);
 }
