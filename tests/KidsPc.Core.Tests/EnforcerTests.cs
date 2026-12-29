@@ -232,21 +232,23 @@ public sealed class EnforcerTests : IDisposable
     }
 
     [Fact]
-    public void EndsWeAskedForDoNotCount()
+    public void AnEndWeAskedForDoesNotCount()
     {
         var c = InstallLocked();
-        for (var i = 0; i < 5; i++)
+        c.Unlock(15);
+        Tick();
+        c.LockNow();
+        Tick();
+
+        // The first of these is the end that was asked for.
+        for (var i = 0; i < 3; i++)
         {
-            c.Unlock(15);
-            Tick();
-            c.LockNow();
-            Tick();
             ExitCover();
             Tick();
         }
 
-        Assert.Equal(6, _windows.Started.Count);
         Assert.Empty(_windows.Disconnected);
+        Assert.Null(LastCover.ExitCode);
     }
 
     [Fact]

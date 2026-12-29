@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using static KidsPc.Cover.NativeMethods;
+using KidsPc.Core;
 
 namespace KidsPc.Cover;
 
@@ -19,8 +19,8 @@ internal static class Trial
     public static int Supervise()
     {
         CoverLog.Write("Trial start.");
-        string? active = LockDesktop.GetInputDesktopName();
-        if (active != "Default")
+        string? active = InputDesktop.GetName();
+        if (active != DesktopRules.DefaultName)
         {
             CoverLog.Write($"Trial refused: active desktop is {active ?? "unknown"}, not Default.");
             return 1;
@@ -30,7 +30,7 @@ internal static class Trial
         long start = Stopwatch.GetTimestamp();
         using var stop = new CancellationTokenSource(Length);
         int exitCode = LockDesktop.Supervise($"{WorkerArgument} {start}", stop.Token); // Kills at stop + 5 s.
-        CoverLog.Write($"Trial end after {Stopwatch.GetElapsedTime(start).TotalSeconds:F1} s. Exit code {exitCode}; active desktop {LockDesktop.GetInputDesktopName() ?? "unknown"}.");
+        CoverLog.Write($"Trial end after {Stopwatch.GetElapsedTime(start).TotalSeconds:F1} s. Exit code {exitCode}; active desktop {InputDesktop.GetName() ?? "unknown"}.");
         return exitCode;
     }
 
@@ -45,29 +45,15 @@ internal static class Trial
         }
 
         new Thread(() => Watchdog(start)) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Watchdog" }.Start();
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Abort($"Unhandled: {e.ExceptionObject}");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LockWorker.Abort($"Unhandled: {e.ExceptionObject}");
 
         using var stop = new CancellationTokenSource(remaining);
-        return LockDesktop.Run(() => new LockWindow(Remaining), stop.Token);
+        return LockWorker.Run(() => new TrialWindow(Remaining), stop.Token);
     }
 
     private static void Watchdog(long start)
     {
         while (Stopwatch.GetElapsedTime(start) < WatchdogLimit) Thread.Sleep(100);
-        Abort("Watchdog: trial overran; releasing and terminating.");
-    }
-
-    /// <summary>Not Environment.Exit, which can wait on a hung thread, nor a crash, which can wait on error reporting.</summary>
-    private static void Abort(string reason)
-    {
-        try
-        {
-            CoverLog.Write(reason);
-            LockDesktop.ReleaseFromWorker();
-        }
-        finally
-        {
-            TerminateProcess(GetCurrentProcess(), 2);
-        }
+        LockWorker.Abort("Watchdog: trial overran; releasing and terminating.");
     }
 }

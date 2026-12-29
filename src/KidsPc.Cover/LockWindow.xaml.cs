@@ -1,35 +1,81 @@
+using System.Globalization;
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Threading;
+using KidsPc.Core;
 
 namespace KidsPc.Cover;
 
+/// <summary>The lock screen on one monitor.</summary>
 public partial class LockWindow : Window
 {
-    private readonly Func<TimeSpan> _remaining;
+    private const int PinLength = 6;
 
-    public LockWindow(Func<TimeSpan> remaining)
+    private CoverView _view = LockTexts.Unexplained;
+    private bool _checking;
+
+    public LockWindow()
     {
-        _remaining = remaining;
         InitializeComponent();
-        ShowRemaining();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        timer.Tick += (_, _) => ShowRemaining();
-        timer.Start();
+        DigitsOnly.Apply(PinBox);
         Activated += (_, _) => PinBox.Focus();
+        Display(_view);
     }
 
-    private void ShowRemaining()
+    /// <summary>Raised when a button is pressed with a whole PIN in the box.</summary>
+    public event Action<PinAttempt>? Tried;
+
+    /// <summary>True while a PIN is being checked, so that it is not sent twice.</summary>
+    public bool Checking
     {
-        int seconds = Math.Max(0, (int)Math.Ceiling(_remaining().TotalSeconds));
-        Countdown.Text = $"Unlocks in {seconds} s";
+        set
+        {
+            _checking = value;
+            EnableButtons();
+        }
     }
 
-    private void OnPinTextInput(object sender, TextCompositionEventArgs e) =>
-        e.Handled = !e.Text.All(char.IsAsciiDigit);
+    public void Display(CoverView view)
+    {
+        bool wasPaused = _view.PinPausedUntil is not null;
+        _view = view;
+        TitleText.Text = view.Title;
+        BackAtText.Text = view.BackAt ?? "";
+        PinPanel.Visibility = view.CanEnterPin ? Visibility.Visible : Visibility.Collapsed;
 
-    // Space does not raise PreviewTextInput.
-    private void OnPinKeyDown(object sender, KeyEventArgs e) => e.Handled = e.Key == Key.Space;
+        if (view.PinPausedUntil is { } until) ShowMessage(LockTexts.PausedUntil(until));
+        else if (wasPaused) ShowMessage("");
 
-    private void OnPinPasting(object sender, DataObjectPastingEventArgs e) => e.CancelCommand();
+        bool canType = view.CanEnterPin && view.PinPausedUntil is null;
+        bool canTypeAgain = canType && !PinBox.IsEnabled;
+        PinBox.IsEnabled = canType;
+        if (canTypeAgain) PinBox.Focus(); // It lost the keyboard when it was disabled.
+        EnableButtons();
+    }
+
+    public void Display(PinReply reply)
+    {
+        ShowMessage(LockTexts.ForReply(reply));
+        if (reply.PausedUntil is not null) Display(_view with { PinPausedUntil = reply.PausedUntil });
+    }
+
+    private void ShowMessage(string text) => Message.Text = text.Length == 0 ? " " : text;
+
+    private void EnableButtons() =>
+        UnlockButtons.IsEnabled = PinBox.IsEnabled && !_checking && PinBox.Password.Length == PinLength;
+
+    private void OnPinChanged(object sender, RoutedEventArgs e)
+    {
+        // Typing replaces the last answer. Clearing the box after a try does not.
+        if (PinBox.Password.Length > 0) ShowMessage("");
+        EnableButtons();
+    }
+
+    private void OnUnlockClick(object sender, RoutedEventArgs e)
+    {
+        // "Next break" has no tag.
+        int? minutes = ((FrameworkElement)sender).Tag is string tag ? int.Parse(tag, CultureInfo.InvariantCulture) : null;
+        var attempt = new PinAttempt(PinBox.Password, minutes);
+        PinBox.Clear();
+        PinBox.Focus();
+        Tried?.Invoke(attempt);
+    }
 }

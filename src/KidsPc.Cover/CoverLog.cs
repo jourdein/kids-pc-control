@@ -1,53 +1,21 @@
 using System.IO;
+using KidsPc.Core;
 
 namespace KidsPc.Cover;
 
-/// <summary>Diagnostics next to the exe. Never pass anything the user typed.</summary>
+/// <summary>Diagnostics. Never pass anything the user typed.</summary>
 internal static class CoverLog
 {
-    public static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "KidsPc.Cover.log");
-    private static readonly object Gate = new();
-    private static readonly Dictionary<string, string> LastByCall = [];
+    private const string FileName = "KidsPc.Cover.log";
+    private static LogFile s_file = new(Path.Combine(AppContext.BaseDirectory, FileName));
+
+    public static string FilePath => s_file.FilePath;
+
+    /// <summary>Call first in a process that the service has started. Otherwise the log is next to the exe.</summary>
+    public static void UseServiceFolder() => s_file = new(Path.Combine(ServiceFolder.Path, FileName));
+
+    public static void Write(string message) => s_file.Write(message);
 
     /// <summary>For polling: writes only when the result of this call differs from its last one.</summary>
-    public static void WriteChanged(string call, string result)
-    {
-        lock (LastByCall)
-        {
-            if (LastByCall.TryGetValue(call, out string? last) && last == result) return;
-            LastByCall[call] = result;
-        }
-        Write($"{call}: {result}");
-    }
-
-    /// <summary>Best effort: a logging failure must never stop the lock from ending.</summary>
-    public static void Write(string message)
-    {
-        if (!Monitor.TryEnter(Gate, 500)) return;
-        try
-        {
-            string line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} [{Environment.ProcessId}] {message}{Environment.NewLine}";
-            // Two processes write here. AppendAllText shuts out other writers, so on a clash wait and retry.
-            for (int attempt = 0; attempt < 10; attempt++)
-            {
-                try
-                {
-                    File.AppendAllText(FilePath, line);
-                    return;
-                }
-                catch (IOException)
-                {
-                    Thread.Sleep(20);
-                }
-            }
-        }
-        catch (Exception)
-        {
-            // Nowhere left to report it.
-        }
-        finally
-        {
-            Monitor.Exit(Gate);
-        }
-    }
+    public static void WriteChanged(string call, string result) => s_file.WriteChanged(call, result);
 }

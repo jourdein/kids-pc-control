@@ -1,7 +1,7 @@
 namespace KidsPc.Core;
 
 /// <summary>
-/// Makes Windows match what the rules decide. Call <see cref="Tick"/> every second, always from one thread.
+/// Makes Windows match what the rules decide. Call <see cref="Tick"/> every second, never twice at once.
 /// A failure in one session or step is logged and does not stop the others.
 /// </summary>
 public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProvider clock, LogFile log)
