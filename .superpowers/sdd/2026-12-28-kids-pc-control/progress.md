@@ -115,3 +115,12 @@ Ruling: if Windows Firewall is off, only log it — turning it on changes a sett
 Ruling: add `trial rules` with its own firewall rule name — firewall, Roblox names and gateway MAC are unproven on Windows — some extra code to remove later.
 Known limit to tell the user: a renamed copy of a blocked program is not recognised.
 Task 7 dispatched, base 7007ce3 plus this ledger commit.
+Task 7: implemented fa46c62, ad23f46, a9c874f (Core 411, Web 107, page 27; build 0 warnings), DONE_WITH_CONCERNS (nothing run on Windows), base 4b3a25d. Review dispatched. For Task 8: AppRules.Roblox, GatewayProbe.CurrentMacs, InternetSwitch.RemoveRule, InternetSwitch.TurnedOffFor. CHANGELOG still needs its Task 7 line.
+Task 7 review 1: Needs fixes. Important: 1 PsExec kills the trial on Ctrl+C, so no clean-up runs and the internet block stays, even after a restart. Fix round 1 sent with minors 1-3 (both removal commands, 8-byte SendARP buffer, log flooding).
+Ruling: a separate guard process removes the trial's rule once the trial is gone; without a guard the trial does not turn the internet off — clean-up must not depend on the process that was killed — a restart mid-trial is covered by the instructions, not a startup task, to leave nothing else on the PC.
+Ruling: keep SendARP for now and time a powered-off router in the trial — the brief names it, and the cache delay is unknown — swap to ResolveIpNetEntry2 if AWAY comes late or never.
+Task 7: round 1 fixes in 65bf903 (Core 421, Web 107); re-review dispatched.
+Task 7: fix round 1/5 (4 addressed, 0 open; commits a9c874f..65bf903)
+Task 7: complete (commits 4b3a25d..65bf903, review clean). Core 421, Web 107, page 27; build 0 warnings.
+Task 7: minor (deferred): if the guard dies mid-trial the console only says "Internet ON"; job breakaway refusal is only in the log; a proxy or VPN server on the home network still gets out; time a powered-off router (SendARP cache).
+WAITING for the user's result of WINDOWS-RULES-TRIAL.md: firewall, Roblox names and paths, router MAC, Ctrl+C clean-up, Ctrl+Alt+Del log lines.

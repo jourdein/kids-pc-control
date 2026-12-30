@@ -13,9 +13,9 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 
 ## Status
 
-- Tasks 1-6 are built and reviewed. The user approved the control page as it is.
+- Tasks 1-7 are built and reviewed. The user approved the control page as it is.
 - Both Windows trials passed on the kids' PC (lock screen 2026-12-29, service 2026-12-30; one monitor).
-- Task 7 is being built.
+- Task 7's code has not run on Windows. The user's result of `WINDOWS-RULES-TRIAL.md` is still to come.
 
 ## Build and test (on the Mac)
 

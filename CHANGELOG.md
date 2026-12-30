@@ -6,7 +6,11 @@ Versions follow [semver](https://semver.org). The number is set in `Directory.Bu
 
 - Lock screen with a working PIN, warnings before a lock, and the Windows service that runs them.
 - The lock covers extra desktops, and falls back to the Windows sign-in screen if it cannot stay in front.
-- Service trial for Windows (`WINDOWS-SERVICE-TRIAL.md`). Not yet run on a Windows PC.
+- Service trial for Windows (`WINDOWS-SERVICE-TRIAL.md`). Passed on the kids' PC on 2026-12-30.
+- Blocked apps are closed when they start, Roblox included.
+- The internet switch, using Windows Firewall. The home network stays reachable.
+- Home detection by the router's MAC address.
+- Rules trial for Windows (`WINDOWS-RULES-TRIAL.md`). Not yet run on a Windows PC.
 
 ## 0.1.0 - 2026-12-29 (pre-release)
 
