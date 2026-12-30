@@ -106,3 +106,12 @@ Task 6: fix round 2/5 (3 addressed, 0 open; commits a2d60ee..ca8aeec)
 Task 6: complete (commits 242bf1f..ca8aeec, review clean). Core 319, Web 107, page 27; build 0 warnings.
 Task 6: minor (deferred): a purpose-written program can stay under the push limits and get about 15-20 s a minute; comment on CoverExit.NotShown; the desktop can show for 1-3 s after switching back to a session without a cover; warnings may not show over an exclusive full-screen game.
 STOPPED before Task 7: waiting for the user's result of WINDOWS-SERVICE-TRIAL.md, above all Ctrl+Alt+Del held for 10 s.
+Service trial PASSED on 2026-12-30: two runs, all checks ticked by the user, no errors. The service started the lock from session 0 (on screen in 1.2-1.9 s, focus on the PIN box, desktop back in 0.2-0.5 s after the PIN). Not confirmed by the logs: Ctrl+Alt+Del (no trace again), five wrong PINs then the automatic unlock (both runs ended with the PIN). Asked, not answered: which keyboard was used for Ctrl+Alt+Del, and whether the warning showed over full-screen Roblox.
+User approved starting Task 7 with the extra logging on 2026-12-30. The ticks in WINDOWS-SERVICE-TRIAL.md stay uncommitted, like the first trial's.
+Ruling: app blocking, internet switch and home probe run in their own loops, not in Enforcer.Tick — a slow ARP or firewall call must not delay a lock — supersedes the plan's "modify Enforcer.cs"; small move if wrong.
+Ruling: no saved home gateway means the home check is off — otherwise the PC locks for good.
+Ruling: NAT64 ranges are added to the internet block — they lead out of the home — none if wrong.
+Ruling: if Windows Firewall is off, only log it — turning it on changes a setting the parent or an antivirus chose — internet off then silently does nothing. Carry to Task 8: the installer checks the firewall is on and says so.
+Ruling: add `trial rules` with its own firewall rule name — firewall, Roblox names and gateway MAC are unproven on Windows — some extra code to remove later.
+Known limit to tell the user: a renamed copy of a blocked program is not recognised.
+Task 7 dispatched, base 7007ce3 plus this ledger commit.
