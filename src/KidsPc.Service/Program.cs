@@ -13,6 +13,10 @@ if (args is ["trial"] or ["trial", "rules"])
     return 1;
 }
 
+// Started by the rules trial, not by a person.
+if (args is ["trial", RuleGuard.Argument, var trial, var ready] && uint.TryParse(trial, out uint trialId))
+    return IsSystemInSessionZero() ? RuleGuard.Run(trialId, ready) : 1;
+
 if (args is not [] || !WindowsServiceHelpers.IsWindowsService())
 {
     Console.Error.WriteLine("KidsPc.Service runs as a Windows service. To try the lock screen, use: trial. To try the other rules: trial rules");

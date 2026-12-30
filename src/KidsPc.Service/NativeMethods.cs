@@ -22,6 +22,11 @@ internal static class NativeMethods
     public const int TokenStatistics = 10;
     public const int TokenSessionId = 12;
 
+    public const uint DETACHED_PROCESS = 0x00000008;
+    public const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    public const uint SYNCHRONIZE = 0x00100000;
+    public const uint WAIT_OBJECT_0 = 0;
+    public const uint WAIT_TIMEOUT = 258;
     public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     public const uint PROCESS_TERMINATE = 0x0001;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
@@ -170,6 +175,16 @@ internal static class NativeMethods
     public static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application, [In, Out] char[] commandLine,
         IntPtr processSecurity, IntPtr threadSecurity, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags,
         IntPtr environment, string? directory, ref STARTUPINFO startup, out PROCESS_INFORMATION process);
+
+    /// <summary>Windows may write to commandLine, so it is a buffer. End it with a null character.</summary>
+    [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CreateProcess(string application, [In, Out] char[] commandLine, IntPtr processSecurity, IntPtr threadSecurity,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags, IntPtr environment, string? directory,
+        ref STARTUPINFO startup, out PROCESS_INFORMATION process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
 
     /// <summary>Free the result with <see cref="DestroyEnvironmentBlock"/>.</summary>
     [DllImport("userenv.dll", SetLastError = true)]

@@ -5,16 +5,17 @@ namespace KidsPc.Service;
 
 /// <summary>
 /// A run of app blocking, the internet switch and the home check for a person to watch. It locks nothing, uses
-/// no settings, and has a firewall rule of its own, which is removed however the trial ends.
+/// no settings, and has a firewall rule of its own. The trial removes it, and <see cref="RuleGuard"/> does if the
+/// trial is killed, as PsExec does on Ctrl+C.
 /// </summary>
 internal static class RulesTrial
 {
-    private static readonly TimeSpan Length = TimeSpan.FromMinutes(6);
-    private static readonly TimeSpan OffFrom = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan OffUntil = TimeSpan.FromMinutes(4);
     private static readonly TimeSpan Overrun = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LastTry = TimeSpan.FromSeconds(20);
-    private static readonly string RemoveCommand = $"netsh advfirewall firewall delete rule name=\"{InternetRule.TrialName}\"";
+    private static readonly TimeSpan GuardLimit = TrialPlan.Length + TimeSpan.FromMinutes(2); // Past the watchdog.
+    private static readonly string RemoveCommands = string.Join(Environment.NewLine,
+        new[] { InternetRule.TrialName, InternetRule.OldName(InternetRule.TrialName) }
+            .Select(name => $"  netsh advfirewall firewall delete rule name=\"{name}\""));
 
     private static readonly long s_start = Stopwatch.GetTimestamp();
     private static readonly LogFile s_log = LockService.OpenLog();
@@ -24,10 +25,10 @@ internal static class RulesTrial
         s_log.Write("Rules trial start.");
         new Thread(Watchdog) { IsBackground = true, Name = "Watchdog" }.Start();
 
-        var stop = new CancellationTokenSource(Length); // Not disposed, as Ctrl+C may still come.
+        var stop = new CancellationTokenSource(TrialPlan.Length); // Not disposed, as a signal may still come.
         Console.CancelKeyPress += (_, e) =>
         {
-            e.Cancel = true; // The rule must be removed first.
+            e.Cancel = true; // If the signal gets here, the trial can remove the rule itself.
             stop.Cancel();
         };
 
@@ -35,22 +36,25 @@ internal static class RulesTrial
         try
         {
             Say($"""
-                This trial lasts {Length.TotalMinutes:0} minutes. It locks nothing. Ctrl+C ends it early.
+                This trial lasts {TrialPlan.Length.TotalMinutes:0} minutes. It locks nothing.
                   All the time       Roblox is closed whenever it starts, for everyone signed in.
-                  Minute {OffFrom.TotalMinutes:0} to {OffUntil.TotalMinutes:0}      The internet is off. The home network still works.
-                If the internet stays off afterwards, run this as administrator:
-                  {RemoveCommand}
+                  Minute {TrialPlan.OffFrom.TotalMinutes:0} to {TrialPlan.OffUntil.TotalMinutes:0}      The internet is off. The home network still works.
+                Let it run to the end. Ctrl+C or closing this window may end it at once, without a message here. A second
+                program then removes the firewall rule, normally within a few seconds.
+                If the internet stays off afterwards, run these as administrator:
+                {RemoveCommands}
                 """);
+            using RuleGuard? guard = StartGuard();
             await Task.WhenAll(
                 Steps.Repeat("Blocking Roblox", TimeSpan.FromSeconds(1), RobloxStep(), Problem, stop.Token),
-                Steps.Repeat("Switching the internet", TimeSpan.FromSeconds(1), InternetStep(), Problem, stop.Token),
+                Steps.Repeat("Switching the internet", TimeSpan.FromSeconds(1), InternetStep(guard), Problem, stop.Token),
                 Steps.Repeat("Looking for the router", TimeSpan.FromSeconds(10), HomeStep(), Problem, stop.Token)).ConfigureAwait(false);
         }
         finally
         {
             removed = RemoveRule();
         }
-        Say(removed ? "The trial has ended. Its firewall rule is gone." : $"The trial has ended, but its firewall rule may still be there. Run: {RemoveCommand}");
+        Say(removed ? "The trial has ended. Its firewall rule is gone." : $"The trial has ended, but its firewall rule may still be there. Run these as administrator:{Environment.NewLine}{RemoveCommands}");
         s_log.Write($"Rules trial end. Firewall rule gone: {removed}.");
         return removed ? 0 : 1;
     }
@@ -62,15 +66,29 @@ internal static class RulesTrial
         return () => closer.Tick([AppRules.Roblox], exemptSids: []);
     }
 
-    private static Action InternetStep()
+    /// <summary>Null if there is none, and then the internet stays on.</summary>
+    private static RuleGuard? StartGuard()
+    {
+        try
+        {
+            return RuleGuard.Start(s_log);
+        }
+        catch (Exception e)
+        {
+            Problem($"The program that would remove the firewall rule is not ready: {e}");
+            Say("So the internet stays ON in this trial. Everything else goes on.");
+            return null;
+        }
+    }
+
+    private static Action InternetStep(RuleGuard? guard)
     {
         var firewall = new InternetSwitch();
         var keeper = Keeper();
         bool? was = null;
         return () =>
         {
-            TimeSpan now = Stopwatch.GetElapsedTime(s_start);
-            bool on = now < OffFrom || now >= OffUntil;
+            bool on = TrialPlan.InternetOn(Stopwatch.GetElapsedTime(s_start), guarded: guard is { IsRunning: true });
             bool right = keeper.Apply(on); // The first call removes what an earlier trial left behind.
             if (on == was) return;
             was = on;
@@ -111,27 +129,20 @@ internal static class RulesTrial
 
     private static InternetRuleKeeper Keeper() => new(new InternetSwitch(), InternetRule.TrialName, TimeProvider.System, s_log);
 
-    private static bool RemoveRule()
-    {
-        for (int attempt = 1; ; attempt++)
-        {
-            try
-            {
-                return Keeper().Apply(on: true);
-            }
-            catch (Exception e)
-            {
-                s_log.Write($"The trial's firewall rule could not be removed: {e}");
-                if (attempt == 3) return false;
-                Thread.Sleep(1000);
-            }
-        }
-    }
+    private static bool RemoveRule() =>
+        TrialPlan.RemoveUntilGone(TurnInternetOn, TimeSpan.FromSeconds(5), TimeProvider.System, Thread.Sleep, s_log.Write);
+
+    /// <summary>With a new keeper each time, as one that has just done it does not look again.</summary>
+    private static void TurnInternetOn() => Keeper().Apply(on: true);
+
+    /// <summary>For <see cref="RuleGuard"/>, in its own process.</summary>
+    public static bool CleanUpAfter(Func<TimeSpan, bool> waitForEnd) =>
+        TrialPlan.CleanUpAfter(waitForEnd, GuardLimit, TurnInternetOn, TimeProvider.System, Thread.Sleep, s_log.Write);
 
     /// <summary>If the rest hangs, this removes the rule and ends the process.</summary>
     private static void Watchdog()
     {
-        Thread.Sleep(Length + Overrun);
+        Thread.Sleep(TrialPlan.Length + Overrun);
         s_log.Write("Rules trial: overran, so the watchdog ends it.");
         var remove = new Thread(() => RemoveRule()) { IsBackground = true };
         remove.Start();

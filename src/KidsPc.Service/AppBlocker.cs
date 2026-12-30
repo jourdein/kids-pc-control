@@ -7,6 +7,8 @@ namespace KidsPc.Service;
 /// <summary>The real programs behind <see cref="AppCloser"/>, which decides what to close.</summary>
 internal sealed class AppBlocker(LogFile log) : IPrograms
 {
+    private readonly RepeatLog _failures = new(TimeProvider.System, log);
+
     IReadOnlyList<UserSession> IPrograms.Sessions() => Sessions.List(log);
 
     /// <summary>Leaves out session 0 and what has just ended.</summary>
@@ -45,7 +47,7 @@ internal sealed class AppBlocker(LogFile log) : IPrograms
         if (error is null && !HasEnded(process)) return new(id, process);
         process.Dispose();
         if (error is not null && error.NativeErrorCode != ERROR_INVALID_PARAMETER) // That one means it has ended.
-            log.WriteChanged("Opening a running program", error.Message);
+            _failures.Write($"A running program could not be opened: {error.Message}");
         return null;
     }
 

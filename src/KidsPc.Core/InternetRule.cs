@@ -6,6 +6,9 @@ public static class InternetRule
     public const string Name = "KidsPc Internet Off";
     public const string TrialName = "KidsPc Trial Internet Off";
 
+    /// <summary>What a rule is called while it is being replaced, so that it stays in force until the new one is there.</summary>
+    public static string OldName(string name) => $"{name} (old)";
+
     private const int Outbound = 2;
     private const int Block = 0;
     private const int AnyProtocol = 256;

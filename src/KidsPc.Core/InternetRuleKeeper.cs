@@ -9,8 +9,7 @@ public sealed class InternetRuleKeeper(IFirewall firewall, string name, TimeProv
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
 
-    // For a rule that is being replaced: it stays in force under this name until the new one is there.
-    private readonly string _oldName = $"{name} (old)";
+    private readonly string _oldName = InternetRule.OldName(name);
     private readonly RepeatLog _changes = new(clock, log);
 
     private bool? _applied;

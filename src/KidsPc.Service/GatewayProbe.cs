@@ -43,10 +43,10 @@ internal static class GatewayProbe
     /// <summary>Any error means there is no answer: what matters is whether home's gateway is there.</summary>
     private static string? Mac(Gateway gateway)
     {
-        var mac = new byte[MacLength];
+        var mac = new byte[2 * sizeof(uint)]; // As SendARP asks for, though it fills only the first 6 bytes.
         uint length = MacLength;
         return SendARP(Number(gateway.Address), Number(gateway.Source), mac, ref length) == 0 && length == MacLength
-            ? BitConverter.ToString(mac)
+            ? BitConverter.ToString(mac, 0, MacLength)
             : null;
     }
 
