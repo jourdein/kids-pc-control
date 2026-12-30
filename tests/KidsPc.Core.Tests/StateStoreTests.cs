@@ -132,7 +132,12 @@ public sealed class StateStoreTests : IDisposable
         Save(internetOn: false);
         Save(internetOn: true);
         var held = Lock();
-        var release = Task.Delay(300).ContinueWith(_ => held.Dispose());
+        // On a thread of its own, as other tests can keep the shared ones busy for longer than the retries last.
+        var release = Task.Factory.StartNew(() =>
+        {
+            Thread.Sleep(300);
+            held.Dispose();
+        }, TaskCreationOptions.LongRunning);
 
         Assert.True(LoadedInternetOn());
         await release;
