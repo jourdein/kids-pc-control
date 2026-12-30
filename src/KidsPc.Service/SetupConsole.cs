@@ -4,9 +4,40 @@ using KidsPc.Web;
 
 namespace KidsPc.Service;
 
-/// <summary>The Command Prompt window.</summary>
-internal sealed class SetupConsole : ISetupConsole
+/// <summary>
+/// The Command Prompt window. It is set to UTF-8 until disposed, because not every language's own code page has
+/// the letters of all account names, or the half blocks of the QR code.
+/// </summary>
+internal sealed class SetupConsole : ISetupConsole, IDisposable
 {
+    private readonly Encoding? _before;
+
+    public SetupConsole()
+    {
+        try
+        {
+            Encoding before = Console.OutputEncoding;
+            Console.OutputEncoding = Encoding.UTF8;
+            _before = before;
+        }
+        catch (IOException)
+        {
+            // There is no window.
+        }
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (_before is not null) Console.OutputEncoding = _before;
+        }
+        catch (IOException)
+        {
+            // It has gone.
+        }
+    }
+
     public bool IsInteractive => !Console.IsInputRedirected;
 
     public void Say(string text = "") => Console.WriteLine(text);
@@ -33,10 +64,8 @@ internal sealed class SetupConsole : ISetupConsole
     /// <summary>In black on white, whatever colours the window has, or cameras may not see it.</summary>
     public void ShowQr(string text)
     {
-        Encoding before = Console.OutputEncoding;
         try
         {
-            Console.OutputEncoding = Encoding.UTF8; // Not every language's own code page has the half blocks.
             foreach (string line in QrText.Lines(text))
             {
                 Console.Write("  ");
@@ -54,7 +83,6 @@ internal sealed class SetupConsole : ISetupConsole
         finally
         {
             Console.ResetColor();
-            Console.OutputEncoding = before;
         }
     }
 }

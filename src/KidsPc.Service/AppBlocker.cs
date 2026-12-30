@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using KidsPc.Core;
 using Microsoft.Win32.SafeHandles;
 using static KidsPc.Service.NativeMethods;
@@ -9,10 +11,12 @@ internal sealed class AppBlocker(LogFile log) : IPrograms
 {
     private readonly RepeatLog _failures = new(TimeProvider.System, log);
 
+    IEnumerable<IRunningProgram> IPrograms.Running() => Running();
+
     IReadOnlyList<UserSession> IPrograms.Sessions() => Sessions.List(log);
 
     /// <summary>Leaves out session 0 and what has just ended.</summary>
-    public IEnumerable<IRunningProgram> Running()
+    public IEnumerable<RunningProgram> Running()
     {
         foreach (uint id in ProcessIds())
         {
@@ -54,15 +58,42 @@ internal sealed class AppBlocker(LogFile log) : IPrograms
     private static bool HasEnded(SafeProcessHandle process) =>
         GetExitCodeProcess(process, out uint code) && code != STILL_ACTIVE;
 
+    private static string ReadUserSid(SafeAccessTokenHandle token)
+    {
+        _ = GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out int size);
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!GetTokenInformation(token, TokenUser, buffer, size, out _)) throw LastError("GetTokenInformation");
+            return new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value; // TOKEN_USER begins with a pointer to it.
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     /// <summary>The open handle keeps the process id from being used again, so all of this is about one program.</summary>
-    private sealed class RunningProgram(uint id, SafeProcessHandle process) : IRunningProgram
+    internal sealed class RunningProgram(uint id, SafeProcessHandle process) : IRunningProgram
     {
         private const int UsualPath = 1024;
         private const int LongestPath = 32768;
 
+        public uint Id => id;
+
         public uint SessionId => ProcessIdToSessionId(id, out uint session) ? session : throw LastError("ProcessIdToSessionId");
 
         public string Path => ReadPath(UsualPath) ?? ReadPath(LongestPath) ?? throw LastError("QueryFullProcessImageName");
+
+        /// <summary>Asks for no more than to look, as an administrator may not get more of a SYSTEM program's token.</summary>
+        public string UserSid
+        {
+            get
+            {
+                if (!OpenProcessToken(process, TOKEN_QUERY, out SafeAccessTokenHandle token)) throw LastError("OpenProcessToken");
+                using (token) return ReadUserSid(token);
+            }
+        }
 
         public void End()
         {

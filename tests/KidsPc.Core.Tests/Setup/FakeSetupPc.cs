@@ -26,6 +26,13 @@ internal sealed class FakeSetupPc : ISetupPc
     internal ServiceState ServiceNow { get; set; } = ServiceState.Missing;
     internal string? Installed { get; set; }
     internal bool Copied => _staged is not null || _spare is not null;
+
+    /// <summary>Whether the version that worked before is still on the disk somewhere.</summary>
+    internal bool HasOldVersion => Installed == OldVersion || _spare == OldVersion;
+
+    /// <summary>The PC's address was looked for, which takes seconds, while nothing controlled the PC.</summary>
+    internal bool WastedTimeWhileStopped { get; private set; }
+    internal Queue<SetupAccount[]> OthersSignedIn { get; } = [];
     internal FolderState Folder { get; set; } = FolderState.Missing;
     internal (Settings, ControlState)? Saved { get; set; }
     internal (Settings, ControlState)? Backup { get; set; }
@@ -100,7 +107,13 @@ internal sealed class FakeSetupPc : ISetupPc
     public string AccountName(string sid) => Admins.FirstOrDefault(a => a.Sid == sid)?.Name ?? sid;
     public string? TimeZone() => Zone;
     public string[] RouterMacs() => Routers();
-    public IPAddress? Address(string[] homeMacs) => OwnAddress;
+    public IReadOnlyList<SetupAccount> SignedIn() => [Me, .. OthersSignedIn.TryDequeue(out var others) ? others : []];
+
+    public IPAddress? Address(string[] homeMacs)
+    {
+        WastedTimeWhileStopped |= ServiceNow == ServiceState.Stopped;
+        return OwnAddress;
+    }
     public string? FirewallOffFor() => FirewallOff;
 
     public FolderState DataFolder()
@@ -109,10 +122,10 @@ internal sealed class FakeSetupPc : ISetupPc
         return Folder;
     }
 
-    public void MakeCleanDataFolder() => Change(nameof(MakeCleanDataFolder), () =>
+    public void ReplaceDataFolder(Settings settings, ControlState state) => Change(nameof(ReplaceDataFolder), () =>
     {
         Must(ServiceNow != ServiceState.Running, "The service still uses the folder.");
-        (Folder, Saved, Backup, Damaged, CertificateFor) = (FolderState.Safe, null, null, false, null);
+        (Folder, Saved, Backup, Damaged, CertificateFor) = (FolderState.Safe, (settings, state), (settings, state), false, null);
     });
 
     public (Settings, ControlState)? Load()
@@ -141,25 +154,35 @@ internal sealed class FakeSetupPc : ISetupPc
         Must(!RunsInstalledProgram, "Copied onto itself.");
         if (Installed is null && _spare is not null)
             Installed = _spare;
-        (_spare, _staged) = (null, NewVersion);
+        _staged = NewVersion;
     });
+
+    public void DropStagedProgram() => Change(nameof(DropStagedProgram), () => _staged = null);
 
     public void WaitUntilUnused() => Change(nameof(WaitUntilUnused), () => { });
 
     public void SwapProgram() => Change(nameof(SwapProgram), () =>
     {
         Must(ServiceNow != ServiceState.Running, "The service is using the files.");
-        (_spare, Installed, _staged) = (Installed, _staged, null);
+        (_spare, Installed) = (_spare ?? Installed, null);
+        Fail("SwapProgram, half done");
+        (Installed, _staged) = (_staged, null);
     });
 
     public void RestoreProgram() => Change(nameof(RestoreProgram), () =>
     {
         Must(ServiceNow != ServiceState.Running, "The service is using the files.");
         if (_staged is null)
-            (Installed, _staged, _spare) = (_spare, Installed, null);
+            (Installed, _staged) = (null, Installed);
+        if (Installed is null)
+            (Installed, _spare) = (_spare, null);
     });
 
-    public void DropSpareProgram() => Change(nameof(DropSpareProgram), () => (_staged, _spare) = (null, null));
+    public void DropEarlierProgram() => Change(nameof(DropEarlierProgram), () =>
+    {
+        Must(Installed is not null && ServiceNow == ServiceState.Running, "Deleted the last version that works.");
+        _spare = null;
+    });
 
     public ServiceState Service()
     {
@@ -236,6 +259,10 @@ internal sealed class FakeSetupPc : ISetupPc
 /// <summary>Answers with what the test gives, and then has no more input.</summary>
 internal sealed class FakeConsole(params string[] answers) : ISetupConsole
 {
+    /// <summary>The window goes away when this is said.</summary>
+    internal string? GoneAt { get; init; }
+    private bool _gone;
+
     private readonly Queue<string> _answers = new(answers);
 
     /// <summary>All that was shown, with "[hidden]" where something was typed unseen.</summary>
@@ -244,7 +271,13 @@ internal sealed class FakeConsole(params string[] answers) : ISetupConsole
     internal int Unused => _answers.Count;
     public bool IsInteractive { get; init; } = true;
 
-    public void Say(string text = "") => Shown += text + "\n";
+    public void Say(string text = "")
+    {
+        _gone |= GoneAt is not null && text.Contains(GoneAt);
+        if (_gone)
+            throw new IOException("The window is gone.");
+        Shown += text + "\n";
+    }
 
     public string? Ask(string question)
     {

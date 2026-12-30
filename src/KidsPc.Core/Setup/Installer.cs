@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace KidsPc.Core;
 
 /// <summary>
@@ -43,7 +45,7 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
         console.Say(testMode
             ? "Test mode will be ON: every lock ends by itself after 2 minutes."
             : "Test mode will be OFF: a lock lasts until it ends or a parent unlocks it.");
-        if (!_questions.Confirm(update ? "Update now?" : "Install now?"))
+        if (!_questions.KidsAreSignedOut(saved.Settings.ExemptSids) || !_questions.Confirm(update ? "Update now?" : "Install now?"))
             return Stopped();
 
         console.Say();
@@ -61,12 +63,16 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
     private bool MakeChanges(bool update, bool testMode, Settings settings, ControlState state)
     {
         var hadService = pc.Service() != ServiceState.Missing;
+        IPAddress? address = null; // Found first, as it can take seconds, and the PC is open while the service is stopped.
+        BestEffort("Finding the PC's address", () => address = pc.Address(settings.HomeGatewayMacs));
+
         var changes = new Changes(pc, console);
-        using var hold = pc.HoldOffInterruptions(startService: hadService);
+        using var hold = pc.HoldOffInterruptions(startService: true);
         try
         {
             if (!pc.RunsInstalledProgram)
-                changes.Make("Copying the program", pc.StageProgram, pc.DropSpareProgram);
+                changes.Make("Copying the program", pc.StageProgram,
+                    () => BestEffort("Deleting the copy", pc.DropStagedProgram)); // The next run deletes it too.
             if (hadService)
                 changes.Make("Stopping parental control for a moment", () => pc.StopService(closeLockScreens: true));
 
@@ -82,14 +88,12 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
             }
             else
             {
-                changes.Make("Saving the settings", () =>
-                {
-                    pc.MakeCleanDataFolder();
-                    Save(settings, state);
-                }, pc.RemoveData);
+                changes.Make("Saving the settings", () => pc.ReplaceDataFolder(settings, state), pc.RemoveData);
             }
 
-            MakeCertificate(settings);
+            // Before the service starts, so that both do not make one at the same time. It can do without.
+            if (address is not null)
+                BestEffort("Making the certificate", () => pc.EnsureCertificate(address));
 
             if (!pc.RunsInstalledProgram)
             {
@@ -102,36 +106,47 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
             changes.Make("Registering it with Windows", pc.RegisterService, hadService ? null : pc.RemoveService);
             changes.Make("Starting parental control", pc.StartService, () => pc.StopService(closeLockScreens: true));
         }
-        catch (Changes.StepFailed)
+        catch (Exception e) // Whatever it is, the PC must not stay without control.
         {
-            changes.Undo();
-            console.Say(!hadService ? "Parental control is not installed."
-                : StartAgain() ? "The version you had is running again." : NotRunning);
+            if (e is not Changes.StepFailed)
+                pc.Log($"Setup failed: {e}");
+            var undone = changes.Undo();
+            var runs = hadService && StartAgain();
+            console.Say(AfterFailure(hadService, hadSettings: update, undone, runs));
             return false;
         }
 
-        try
-        {
-            pc.DropSpareProgram();
-        }
-        catch (Exception e)
-        {
-            pc.Log($"The earlier version could not be deleted; the next update tries again: {e}");
-        }
+        BestEffort("Deleting the earlier version", pc.DropEarlierProgram); // The next update tries again.
         return true;
     }
 
-    /// <summary>Before the service starts, so that both do not make one at the same time. It can do without.</summary>
-    private void MakeCertificate(Settings settings)
+    private static string AfterFailure(bool hadService, bool hadSettings, bool undone, bool runs) =>
+        (hadService, hadSettings, undone, runs) switch
+        {
+            (false, _, true, _) => "Parental control is not installed.",
+            (false, _, false, _) => "Parental control is not installed, but parts of it are left. Run install again, or uninstall.",
+            (true, _, _, false) => NotRunning,
+            (true, false, _, true) => """
+
+                This PC is NOT controlled now: the settings it had were missing or could not be used, so nothing is
+                locked or blocked. Run install again.
+                """,
+            (true, true, true, true) => "The version you had is running again.",
+            (true, true, false, true) => """
+                Parental control is running, but it may not be the version or the settings you had: see above.
+                Run install again.
+                """,
+        };
+
+    private void BestEffort(string name, Action action)
     {
         try
         {
-            if (pc.Address(settings.HomeGatewayMacs) is { } address)
-                pc.EnsureCertificate(address);
+            action();
         }
         catch (Exception e)
         {
-            pc.Log($"No certificate yet: {e}");
+            pc.Log($"{name} failed: {e}");
         }
     }
 
@@ -242,7 +257,8 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
         console.Say($"Never locked: {pc.Me.Name} (you). Every other account is.");
         if (!_questions.NoKidIsAdministrator())
             return false;
-        if (_questions.NewSettings(testMode) is not { } settings || !_questions.Confirm("Save these settings now?"))
+        if (_questions.NewSettings(testMode) is not { } settings || !_questions.KidsAreSignedOut([])
+            || !_questions.Confirm("Save these settings now?"))
             return Stopped();
 
         if (!WithServiceStopped("Saving the settings", () => Save(settings, NewState)))
@@ -270,8 +286,10 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
             changes.Make(name, action);
             done = true;
         }
-        catch (Changes.StepFailed)
+        catch (Exception e)
         {
+            if (e is not Changes.StepFailed)
+                pc.Log($"{name} failed: {e}");
         }
         if (hadService && !StartAgain())
         {
@@ -299,7 +317,10 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
     private void Save(Settings settings, ControlState state)
     {
         if (pc.DataFolder() != FolderState.Safe)
-            pc.MakeCleanDataFolder();
+        {
+            pc.ReplaceDataFolder(settings, state);
+            return;
+        }
         pc.Save(settings, state);
         pc.Save(settings, state);
     }
@@ -344,7 +365,7 @@ internal sealed class Installer(ISetupPc pc, ISetupConsole console)
 
     private const string NotRunning = """
 
-        PARENTAL CONTROL IS NOT running. Restart the PC: it starts with Windows.
-        If the control page does not open after that, run install again.
+        This PC is NOT controlled now: parental control is not running, so nothing is locked or blocked.
+        Run install again. If that does not work, restart the PC and run it once more.
         """;
 }

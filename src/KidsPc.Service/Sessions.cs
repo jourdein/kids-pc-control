@@ -41,6 +41,55 @@ internal static class Sessions
         }
     }
 
+    /// <summary>The accounts that are signed in. Unlike <see cref="List"/>, an administrator can call it too.</summary>
+    public static IReadOnlyList<SetupAccount> Accounts()
+    {
+        if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out IntPtr buffer, out uint count)) throw LastError("WTSEnumerateSessions");
+        try
+        {
+            var accounts = new List<SetupAccount>();
+            for (int i = 0; i < count; i++)
+            {
+                var info = Marshal.PtrToStructure<WTS_SESSION_INFO>(buffer + i * Marshal.SizeOf<WTS_SESSION_INFO>());
+                if (info.SessionId == 0 || Text(info.SessionId, WTSUserName) is not { Length: > 0 } user) continue;
+                string name = $@"{Text(info.SessionId, WTSDomainName)}\{user}";
+                accounts.Add(new(LocalAdministrators.Describe(name, isUser: true).Shown, SidOf(name)));
+            }
+            return accounts;
+        }
+        finally
+        {
+            WTSFreeMemory(buffer);
+        }
+    }
+
+    /// <summary>Empty if nobody is signed in there, or if the session has just gone.</summary>
+    private static string? Text(uint sessionId, int what)
+    {
+        if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, what, out IntPtr text, out _)) return null;
+        try
+        {
+            return Marshal.PtrToStringUni(text);
+        }
+        finally
+        {
+            WTSFreeMemory(text);
+        }
+    }
+
+    /// <summary>The name itself if Windows does not know it, so that the account still counts.</summary>
+    private static string SidOf(string name)
+    {
+        try
+        {
+            return new NTAccount(name).Translate(typeof(SecurityIdentifier)).Value;
+        }
+        catch (Exception e) when (e is IdentityNotMappedException or System.ComponentModel.Win32Exception)
+        {
+            return name;
+        }
+    }
+
     public static void Disconnect(uint sessionId)
     {
         if (!WTSDisconnectSession(IntPtr.Zero, sessionId, wait: false)) throw LastError("WTSDisconnectSession");

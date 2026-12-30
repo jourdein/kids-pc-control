@@ -2,43 +2,60 @@ namespace KidsPc.Core;
 
 /// <summary>
 /// The program's folder, with the next version beside it as ".new" and the one before as ".old", so that
-/// putting a version in place is only two renames.
+/// putting a version in place is only two renames. While there is an ".old", it is the last version known to
+/// work, and it is deleted only by <see cref="DropEarlier"/>.
 /// </summary>
 /// <param name="source">Where the program was unzipped. It holds the folders "service" and "cover".</param>
 public sealed class InstalledFiles(string source, string installed)
 {
     private static readonly string[] s_parts = ["service", "cover"];
+    private static readonly string[] s_programs = [Path.Combine("service", "KidsPc.Service.exe"), Path.Combine("cover", "KidsPc.Cover.exe")];
 
     // About 5 seconds, to outlast something like a virus scanner looking at new files.
     private const int MoveTries = 10;
-    private static readonly TimeSpan MoveDelay = TimeSpan.FromMilliseconds(500);
 
     private readonly string _new = installed + ".new";
     private readonly string _old = installed + ".old";
+    private readonly string _unused = installed + ".unused-";
 
-    /// <summary>For tests, as only Windows keeps a running program from being deleted.</summary>
+    /// <summary>For tests, as only Windows keeps a running program from being deleted or moved.</summary>
     internal Action<string> DeleteFile { get; init; } = File.Delete;
+    internal Action<string, string> MoveFolder { get; init; } = Directory.Move;
+    internal TimeSpan MoveDelay { get; init; } = TimeSpan.FromMilliseconds(500);
 
     /// <summary>Copies the program beside the installed one. First finishes what a power loss may have cut short.</summary>
     public void Stage()
     {
-        foreach (var part in s_parts.Select(p => Path.Combine(source, p)).Where(p => !Directory.Exists(p)))
-            throw new DirectoryNotFoundException($"The folder {part} is missing. Unzip the whole download, and run it from there.");
-        if (!Directory.Exists(installed) && Directory.Exists(_old))
+        if (!IsComplete(installed) && IsComplete(_old))
+        {
+            PutAside();
             Move(_old, installed);
-        DropSpares();
+        }
+        if (Missing(source) is { } missing)
+            throw new FileNotFoundException($"{Path.Combine(source, missing)} is missing. Unzip the whole download, and run it from there.");
+
+        DropStaged();
         foreach (var part in s_parts)
             Copy(new(Path.Combine(source, part)), Path.Combine(_new, part));
     }
 
+    /// <summary>Deletes only the copy.</summary>
+    public void DropStaged() => Delete(_new);
+
+    /// <summary>
+    /// Puts the copy in place. An ".old" that is still there means that what is installed was never found to
+    /// work, so the ".old" stays the one to go back to.
+    /// </summary>
     public void Swap()
     {
-        if (Directory.Exists(installed))
+        if (Directory.Exists(_old))
+            PutAside();
+        else if (Directory.Exists(installed))
             Move(installed, _old);
         Move(_new, installed);
     }
 
-    /// <summary>Undoes <see cref="Swap"/>, however far it came.</summary>
+    /// <summary>Undoes <see cref="Swap"/>, however far it came. Throws if the version from before is not back.</summary>
     public void Restore()
     {
         if (!Directory.Exists(_new) && Directory.Exists(installed))
@@ -47,10 +64,15 @@ public sealed class InstalledFiles(string source, string installed)
             Move(_old, installed);
     }
 
-    public void DropSpares()
+    /// <summary>Call it once the installed version is known to work. Does nothing if that one is not complete.</summary>
+    public void DropEarlier()
     {
-        foreach (var folder in new[] { _new, _old }.Where(Directory.Exists))
-            Directory.Delete(folder, recursive: true); // Removes links without following them.
+        if (!IsComplete(installed))
+            return;
+        if (Directory.Exists(_old))
+            Move(_old, UnusedName()); // At once, so that a half-deleted one is never taken for a version to go back to.
+        foreach (var folder in Unused())
+            Delete(folder);
     }
 
     /// <summary>
@@ -64,7 +86,7 @@ public sealed class InstalledFiles(string source, string installed)
         var parked = new List<string>();
         var parking = $"{installed}.removed-{Guid.NewGuid():N}";
         var foldersInUse = new List<string>();
-        foreach (var folder in new[] { installed, _new, _old })
+        foreach (var folder in new[] { installed, _new, _old }.Concat(Unused()))
             RemoveFolder(new(folder), file =>
             {
                 Directory.CreateDirectory(parking);
@@ -78,6 +100,31 @@ public sealed class InstalledFiles(string source, string installed)
             deleteAtRestart(parking);
         foldersInUse.ForEach(deleteAtRestart); // Windows leaves them if they are not empty by then.
         return parked.Count + foldersInUse.Count == 0;
+    }
+
+    private static string? Missing(string folder) => s_programs.FirstOrDefault(p => !File.Exists(Path.Combine(folder, p)));
+
+    private static bool IsComplete(string folder) => Missing(folder) is null;
+
+    private string UnusedName() => _unused + Guid.NewGuid().ToString("N");
+
+    private string[] Unused()
+    {
+        var parent = Path.GetDirectoryName(installed)!;
+        return Directory.Exists(parent) ? Directory.GetDirectories(parent, Path.GetFileName(_unused) + "*") : [];
+    }
+
+    private void PutAside()
+    {
+        if (Directory.Exists(installed))
+            Move(installed, UnusedName());
+    }
+
+    /// <summary>Removes links without following them.</summary>
+    private static void Delete(string folder)
+    {
+        if (Directory.Exists(folder))
+            Directory.Delete(folder, recursive: true);
     }
 
     private void RemoveFolder(DirectoryInfo folder, Action<string> park, List<string> foldersInUse)
@@ -128,13 +175,13 @@ public sealed class InstalledFiles(string source, string installed)
             Copy(folder, Path.Combine(to, folder.Name));
     }
 
-    private static void Move(string from, string to)
+    private void Move(string from, string to)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                Directory.Move(from, to);
+                MoveFolder(from, to);
                 return;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)

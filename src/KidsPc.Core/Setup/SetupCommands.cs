@@ -4,8 +4,9 @@ namespace KidsPc.Core;
 public static class SetupCommands
 {
     /// <summary>Returns the exit code: 0 if it was done.</summary>
-    public static int Run(string[] args, ISetupPc pc, ISetupConsole console)
+    public static int Run(string[] args, ISetupPc pc, ISetupConsole window)
     {
+        var console = new QuietConsole(window);
         Func<bool>? command = args switch
         {
             ["install"] => () => new Installer(pc, console).Install(testMode: false),

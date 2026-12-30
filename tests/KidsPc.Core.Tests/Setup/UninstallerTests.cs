@@ -28,6 +28,9 @@ public class UninstallerTests
         AssertGone();
         Assert.Equal("StopService and close", _pc.Changes[0]);
         Assert.False(_pc.StartsServiceOnClose);
+        // A lock screen that is still up would write its log into a folder that has just been deleted.
+        Assert.True(_pc.Changes.IndexOf("WaitUntilUnused") < _pc.Changes.IndexOf("RemoveProgram"));
+        Assert.Equal("RemoveData", _pc.Changes[^1]);
         Assert.Contains("removed", console.Shown);
     }
 
@@ -84,7 +87,7 @@ public class UninstallerTests
 
             Assert.Equal(1, Run(pc, console));
 
-            Assert.Equal(6, pc.Changes.Count); // The stop and all others.
+            Assert.Equal(7, pc.Changes.Count); // The stop and all others.
             Assert.Contains("made to fail", console.Shown);
             Assert.Contains("by hand", console.Shown);
         }
@@ -93,7 +96,7 @@ public class UninstallerTests
     [Fact]
     public void AfterAPowerLossAnywhereItCanBeRunAgain()
     {
-        for (var lasts = 1; lasts <= 7; lasts++)
+        for (var lasts = 1; lasts <= 8; lasts++)
         {
             var pc = FakeSetupPc.WithInstall();
             pc.PowerLastsFor = lasts;

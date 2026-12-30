@@ -23,6 +23,7 @@ public sealed class InstalledFilesTests : IDisposable
             Directory.CreateDirectory(Path.Combine(folder, part, "en"));
             File.WriteAllText(Path.Combine(folder, part, "a.dll"), version);
             File.WriteAllText(Path.Combine(folder, part, "en", "b.dll"), version);
+            File.WriteAllText(Path.Combine(folder, part, part == "cover" ? "KidsPc.Cover.exe" : "KidsPc.Service.exe"), version);
         }
     }
 
@@ -42,7 +43,8 @@ public sealed class InstalledFilesTests : IDisposable
         Files.Stage();
         Assert.Equal(update ? "old" : null, Version());
         Files.Swap();
-        Files.DropSpares();
+        Files.DropStaged();
+        Files.DropEarlier();
 
         Assert.Equal("new", Version());
         Assert.Equal(["KidsPc"], InProgramFiles());
@@ -73,7 +75,8 @@ public sealed class InstalledFilesTests : IDisposable
         Files.Swap();
 
         Files.Restore();
-        Files.DropSpares();
+        Files.DropStaged();
+        Files.DropEarlier();
 
         Assert.Equal(update ? "old" : null, Version());
         Assert.Equal(update ? ["KidsPc"] : [], InProgramFiles());
@@ -170,5 +173,83 @@ public sealed class InstalledFilesTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(precious, "service", "a.dll")));
         Assert.False(Directory.Exists(Installed));
+    }
+
+    private InstalledFiles Failing(Func<string, string, bool> fails) => new(Source, Installed)
+    {
+        MoveDelay = TimeSpan.Zero,
+        MoveFolder = (from, to) =>
+        {
+            if (fails(from, to))
+                throw new IOException("in use");
+            Directory.Move(from, to);
+        },
+    };
+
+    [Fact]
+    public void IfNothingCanBeMovedInTheOldVersionIsKept()
+    {
+        Write(Installed, "old");
+        Files.Stage();
+        var stuck = Failing((_, to) => to == Installed);
+
+        Assert.ThrowsAny<IOException>(stuck.Swap);
+        Assert.ThrowsAny<IOException>(stuck.Restore);
+        stuck.DropStaged();
+        stuck.DropEarlier();
+
+        Files.Stage(); // The next run.
+        Assert.Equal("old", Version());
+    }
+
+    [Fact]
+    public void IfTheNewVersionCannotBeMovedOutTheOldOneIsKeptUntilOneWorks()
+    {
+        Write(Installed, "old");
+        Files.Stage();
+        Files.Swap();
+        var stuck = Failing((from, _) => from == Installed);
+        Assert.ThrowsAny<IOException>(stuck.Restore);
+        stuck.DropStaged();
+
+        // The next run fails too, and goes back to the version that worked.
+        Files.Stage();
+        Files.Swap();
+        Files.Restore();
+        Files.DropStaged();
+        Assert.Equal("old", Version());
+
+        Files.Stage();
+        Files.Swap();
+        Files.DropEarlier();
+        Assert.Equal("new", Version());
+        Assert.Equal(["KidsPc"], InProgramFiles());
+    }
+
+    [Fact]
+    public void AnIncompleteDownloadAfterAPowerLossBringsTheOldVersionBack()
+    {
+        Write(Installed, "old");
+        Files.Stage();
+        Directory.Move(Installed, Installed + ".old");
+        Directory.Delete(Path.Combine(Source, "cover"), recursive: true);
+
+        Assert.ThrowsAny<IOException>(Files.Stage);
+        Files.DropStaged();
+
+        Assert.Equal("old", Version());
+    }
+
+    [Fact]
+    public void TheEarlierVersionIsNotDeletedWhenNothingCompleteIsInstalled()
+    {
+        Write(Installed + ".old", "old");
+        Write(Installed, "broken");
+        File.Delete(Path.Combine(Installed, "cover", "KidsPc.Cover.exe"));
+
+        Files.DropEarlier();
+        Files.Stage();
+
+        Assert.Equal("old", Version());
     }
 }

@@ -60,8 +60,11 @@ internal sealed class DataFolder(string path, SecurityIdentifier me, LogFile log
         }
     }
 
-    /// <summary>Puts an empty folder there, which has the right permissions from the moment it exists.</summary>
-    public void MakeClean()
+    /// <summary>
+    /// Puts a folder with these settings there, which has the right permissions from the moment it exists. What
+    /// was there is deleted unread, or put back if the new one cannot take its place.
+    /// </summary>
+    public void Replace(Settings settings, ControlState state)
     {
         string fresh = path + NewSuffix + Guid.NewGuid().ToString("N");
         var security = new DirectorySecurity();
@@ -73,8 +76,20 @@ internal sealed class DataFolder(string path, SecurityIdentifier me, LogFile log
         security.CreateDirectory(fresh);
         if (State(fresh) != FolderState.Safe) throw new IOException($"The new folder {fresh} does not have the right permissions.");
 
+        var store = new StateStore(fresh);
+        store.Save(settings, state);
+        store.Save(settings, state); // The backup.
+
         string? aside = MoveAside();
-        Directory.Move(fresh, path); // Fails if someone has made another one just now.
+        try
+        {
+            Directory.Move(fresh, path); // Fails if someone has made another one just now.
+        }
+        catch when (aside is not null && Attributes(path) is null)
+        {
+            Move(aside, path);
+            throw;
+        }
         if (aside is not null) TryDelete(aside);
     }
 
@@ -90,11 +105,16 @@ internal sealed class DataFolder(string path, SecurityIdentifier me, LogFile log
     /// <summary>Renames what is there. Of a link, only the link itself moves.</summary>
     private string? MoveAside()
     {
-        if (Attributes(path) is not { } attributes) return null;
+        if (Attributes(path) is null) return null;
         string aside = path + AsideSuffix + Guid.NewGuid().ToString("N");
-        if (attributes.HasFlag(FileAttributes.Directory)) Directory.Move(path, aside);
-        else File.Move(path, aside);
+        Move(path, aside);
         return aside;
+    }
+
+    private static void Move(string from, string to)
+    {
+        if (File.GetAttributes(from).HasFlag(FileAttributes.Directory)) Directory.Move(from, to);
+        else File.Move(from, to);
     }
 
     private void TryDelete(string aside)

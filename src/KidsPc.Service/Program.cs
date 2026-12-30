@@ -18,8 +18,15 @@ if (args is ["trial"] or ["trial", "rules"])
 if (args is ["trial", RuleGuard.Argument, var trial, var ready] && uint.TryParse(trial, out uint trialId))
     return IsSystemInSessionZero() ? RuleGuard.Run(trialId, ready) : 1;
 
+// Started by setup, not by a person.
+if (args is [SetupHold.Argument, var setup, var watching] && uint.TryParse(setup, out uint setupId))
+    return SetupHold.Run(setupId, watching, SetupPc.OpenLog());
+
 if (args is not [] || !WindowsServiceHelpers.IsWindowsService())
-    return SetupCommands.Run(args, new SetupPc(), new SetupConsole());
+{
+    using var window = new SetupConsole();
+    return SetupCommands.Run(args, new SetupPc(), window);
+}
 
 // Empty, so that neither environment variables nor settings files have a say.
 HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(null);

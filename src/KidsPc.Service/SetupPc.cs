@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
 using KidsPc.Core;
 using static KidsPc.Service.NativeMethods;
@@ -12,21 +11,18 @@ namespace KidsPc.Service;
 /// <summary>The real PC behind the setup commands, which decide what to do.</summary>
 internal sealed class SetupPc : ISetupPc
 {
-    // A lock screen without a service gives up after 2 minutes.
-    private static readonly TimeSpan LongestUse = TimeSpan.FromSeconds(150);
-    private static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan CloseWindowLimit = TimeSpan.FromSeconds(4); // Windows gives 5.
-
     private static readonly string s_installed =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "KidsPc");
     private static readonly string s_source =
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..")).TrimEnd(Path.DirectorySeparatorChar);
 
     // Not in the data folder: that may not exist, be somebody else's, or be about to go.
-    private readonly LogFile _log = new(Path.Combine(Path.GetTempPath(), "KidsPc-setup.log"));
+    private readonly LogFile _log = OpenLog();
     private readonly InstalledFiles _files = new(s_source, s_installed);
     private readonly CoverCloseRequest _closeRequest = new(ServiceFolder.Path);
     private readonly DataFolder _data;
+
+    public static LogFile OpenLog() => new(Path.Combine(Path.GetTempPath(), "KidsPc-setup.log"));
 
     public SetupPc()
     {
@@ -47,6 +43,8 @@ internal sealed class SetupPc : ISetupPc
     public IReadOnlyList<SetupAccount> Administrators() => LocalAdministrators.List();
 
     public string AccountName(string sid) => LocalAdministrators.NameOf(sid);
+
+    public IReadOnlyList<SetupAccount> SignedIn() => Sessions.Accounts();
 
     public string? TimeZone()
     {
@@ -81,7 +79,7 @@ internal sealed class SetupPc : ISetupPc
 
     public FolderState DataFolder() => _data.State();
 
-    public void MakeCleanDataFolder() => _data.MakeClean();
+    public void ReplaceDataFolder(Settings settings, ControlState state) => _data.Replace(settings, state);
 
     public (Settings, ControlState)? Load() => new StateStore(ServiceFolder.Path).Load();
 
@@ -110,51 +108,79 @@ internal sealed class SetupPc : ISetupPc
 
     public void StageProgram() => _files.Stage();
 
+    public void DropStagedProgram() => _files.DropStaged();
+
     public void SwapProgram() => _files.Swap();
 
     public void RestoreProgram() => _files.Restore();
 
-    public void DropSpareProgram() => _files.DropSpares();
+    public void DropEarlierProgram() => _files.DropEarlier();
 
-    /// <summary>
-    /// Lock screens end by themselves in time. What is left after that is ended, because anyone may run a
-    /// program from that folder and keep it open.
-    /// </summary>
     public void WaitUntilUnused()
     {
-        Process.EnterDebugMode(); // Without it, an administrator cannot see into other people's programs.
+        SeeOtherPeoplesPrograms();
         var programs = new AppBlocker(_log);
-        long start = Stopwatch.GetTimestamp();
-        while (true)
+        var open = new List<IDisposable>();
+        try
         {
-            bool endThem = Stopwatch.GetElapsedTime(start) > LongestUse;
-            if (!UsesInstalledFiles(programs, endThem)) return;
-            if (Stopwatch.GetElapsedTime(start) > LongestUse + EndLimit)
-                throw new TimeoutException("A lock screen does not close. Restart the PC and try again.");
-            Thread.Sleep(500);
+            FilesInUse.WaitUntilFree(() =>
+            {
+                open.ForEach(p => p.Dispose());
+                open.Clear();
+                var users = new List<ProgramInUse>();
+                foreach (AppBlocker.RunningProgram program in programs.Running())
+                {
+                    open.Add(program);
+                    if (UsesInstalledFiles(program)) users.Add(new(MayBeLockScreen(program), program.End));
+                }
+                return users;
+            }, TimeProvider.System, Thread.Sleep, _log.Write);
+        }
+        finally
+        {
+            open.ForEach(p => p.Dispose());
         }
     }
 
-    private bool UsesInstalledFiles(AppBlocker programs, bool endThem)
+    private bool UsesInstalledFiles(AppBlocker.RunningProgram program)
     {
-        bool used = false;
-        foreach (IRunningProgram program in programs.Running())
+        try
         {
-            using (program)
-            {
-                try
-                {
-                    if (!program.Path.StartsWith(s_installed + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-                    used = true;
-                    if (endThem) program.End();
-                }
-                catch (Exception e)
-                {
-                    _log.WriteChanged("Looking for programs in use", e.Message);
-                }
-            }
+            return program.Id != Environment.ProcessId // Uninstall may run from there itself.
+                && program.Path.StartsWith(s_installed + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         }
-        return used;
+        catch (Exception e)
+        {
+            _log.WriteChanged("Looking for programs in use", e.Message); // It may just have ended.
+            return false;
+        }
+    }
+
+    /// <summary>If in doubt, yes: ending a real one could leave a kid's screen black.</summary>
+    private bool MayBeLockScreen(AppBlocker.RunningProgram program)
+    {
+        try
+        {
+            return new SecurityIdentifier(program.UserSid).IsWellKnown(WellKnownSidType.LocalSystemSid);
+        }
+        catch (Exception e)
+        {
+            _log.WriteChanged("Looking whose program it is", e.Message);
+            return true;
+        }
+    }
+
+    /// <summary>Without this right, which administrators have but must turn on, they are closed to an administrator.</summary>
+    private void SeeOtherPeoplesPrograms()
+    {
+        try
+        {
+            Process.EnterDebugMode();
+        }
+        catch (Exception e)
+        {
+            Log($"The right to open other people's programs could not be turned on: {e.Message}");
+        }
     }
 
     public ServiceState Service() => ServiceManager.State();
@@ -183,7 +209,11 @@ internal sealed class SetupPc : ISetupPc
 
     public void RemoveService() => ServiceManager.Remove();
 
-    public void EndService() => ServiceManager.End();
+    public void EndService()
+    {
+        SeeOtherPeoplesPrograms(); // The service runs as SYSTEM.
+        ServiceManager.End();
+    }
 
     public void AddToSafeMode() => ServiceManager.AddToSafeMode();
 
@@ -223,48 +253,7 @@ internal sealed class SetupPc : ISetupPc
 
     public void RemoveData() => _data.Remove();
 
-    public IDisposable HoldOffInterruptions(bool startService) => new Hold(startService, _log);
+    public IDisposable HoldOffInterruptions(bool startService) => new SetupHold(startService, _log);
 
     public void Log(string message) => _log.Write(message);
-
-    private sealed class Hold : IDisposable
-    {
-        private readonly PosixSignalRegistration _windowClosed;
-
-        public Hold(bool startService, LogFile log)
-        {
-            Console.CancelKeyPress += IgnoreCtrlC;
-            _windowClosed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, _ =>
-            {
-                log.Write("The window was closed before setup had finished.");
-                if (startService) TryToStart(log);
-            });
-        }
-
-        public void Dispose()
-        {
-            _windowClosed.Dispose();
-            Console.CancelKeyPress -= IgnoreCtrlC;
-        }
-
-        private static void IgnoreCtrlC(object? sender, ConsoleCancelEventArgs e) => e.Cancel = true;
-
-        /// <summary>Windows ends this process a few seconds after the window was closed, whatever it is doing.</summary>
-        private static void TryToStart(LogFile log)
-        {
-            long start = Stopwatch.GetTimestamp();
-            while (Stopwatch.GetElapsedTime(start) < CloseWindowLimit)
-            {
-                try
-                {
-                    if (ServiceManager.TryStart()) return;
-                }
-                catch (Exception e)
-                {
-                    log.WriteChanged("Starting the service", e.Message);
-                }
-                Thread.Sleep(100);
-            }
-        }
-    }
 }

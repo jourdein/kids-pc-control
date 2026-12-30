@@ -30,6 +30,10 @@ internal static partial class NativeMethods
 
     public const uint MOVEFILE_DELAY_UNTIL_REBOOT = 4;
 
+    public const int TokenUser = 1;
+    public const int WTSUserName = 5;
+    public const int WTSDomainName = 7;
+
     public const uint MAX_PREFERRED_LENGTH = 0xFFFFFFFF;
     public const int SidTypeUser = 1;
     public const int SidTypeGroup = 2;
@@ -87,6 +91,11 @@ internal static partial class NativeMethods
         public IntPtr user_sid;
     }
 
+    /// <summary>For kinds that are text. Free the result with <see cref="WTSFreeMemory"/>. A zero server is this PC.</summary>
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool WTSQuerySessionInformation(IntPtr server, uint sessionId, int kind, out IntPtr text, out uint bytes);
+
     [DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     public static extern SafeServiceHandle OpenSCManager(string? machine, string? database, uint access);
 
@@ -133,6 +142,12 @@ internal static partial class NativeMethods
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseServiceHandle(IntPtr handle);
+
+    /// <summary>For information of any size. Without a buffer it fails, but tells the size.</summary>
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass, IntPtr information,
+        int length, out int returnLength);
 
     /// <summary>A null new name means delete.</summary>
     [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]

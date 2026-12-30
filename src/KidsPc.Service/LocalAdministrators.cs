@@ -6,7 +6,7 @@ using static KidsPc.Service.NativeMethods;
 
 namespace KidsPc.Service;
 
-/// <summary>Lists who has administrator rights on this PC.</summary>
+/// <summary>Lists who has administrator rights on this PC, and names accounts.</summary>
 internal static class LocalAdministrators
 {
     public static IReadOnlyList<SetupAccount> List()
@@ -46,14 +46,21 @@ internal static class LocalAdministrators
         string? name = Marshal.PtrToStringUni(member.domainandname);
         if (string.IsNullOrWhiteSpace(name) || name.EndsWith('\\')) name = sid;
 
+        var (shown, disabled) = Describe(name, member.sidusage == SidTypeUser);
+        return new(shown, sid, disabled, member.sidusage is SidTypeGroup or SidTypeAlias or SidTypeWellKnownGroup);
+    }
+
+    /// <summary>The name to show for an account, and whether it is disabled.</summary>
+    public static (string Shown, bool Disabled) Describe(string name, bool isUser)
+    {
         string[] parts = name.Split('\\');
-        bool isLocalUser = member.sidusage == SidTypeUser && parts.Length == 2
+        bool isLocalUser = isUser && parts.Length == 2
             && parts[0].Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
         var (fullName, disabled) = isLocalUser ? Details(parts[1]) : (null, false);
         // Windows shows people the full name, which can differ a lot from the account's own.
         if (!string.IsNullOrWhiteSpace(fullName) && !fullName.Equals(parts[^1], StringComparison.OrdinalIgnoreCase))
             name = $"{name}, shown as {fullName}";
-        return new(name, sid, disabled, member.sidusage is SidTypeGroup or SidTypeAlias or SidTypeWellKnownGroup);
+        return (name, disabled);
     }
 
     private static (string? FullName, bool Disabled) Details(string user)

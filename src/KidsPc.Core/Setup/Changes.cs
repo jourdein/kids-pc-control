@@ -23,8 +23,10 @@ internal sealed class Changes(ISetupPc pc, ISetupConsole console)
         }
     }
 
-    public void Undo()
+    /// <summary>Returns whether all of it worked.</summary>
+    public bool Undo()
     {
+        var all = true;
         if (_undo.Count > 0)
             console.Say("Undoing what was changed...");
         while (_undo.TryPop(out var step))
@@ -35,10 +37,12 @@ internal sealed class Changes(ISetupPc pc, ISetupConsole console)
             }
             catch (Exception e)
             {
+                all = false;
                 pc.Log($"Undoing \"{step.Name}\" failed: {e}");
                 console.Say($"This could not be undone: {step.Name}. {e.Message}");
             }
         }
+        return all;
     }
 
     /// <summary>The parent has already been told.</summary>

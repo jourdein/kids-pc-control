@@ -32,6 +32,21 @@ internal static class ServiceManager
         return Status(service).dwCurrentState == SERVICE_STOPPED ? ServiceState.Stopped : ServiceState.Running;
     }
 
+    /// <summary>What Windows has saved about it tells whether it is to start by itself, and whether it is being removed.</summary>
+    public static GuardedState GuardedState()
+    {
+        using RegistryKey? saved = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{Name}");
+        if (saved?.GetValue("Start") is not (int)SERVICE_AUTO_START || saved.GetValue("DeleteFlag") is not null) return Core.GuardedState.Gone;
+        using SafeServiceHandle? service = Open();
+        if (service is null) return Core.GuardedState.Gone;
+        return Status(service).dwCurrentState switch
+        {
+            SERVICE_STOPPED => Core.GuardedState.Stopped,
+            SERVICE_RUNNING => Core.GuardedState.Running,
+            _ => Core.GuardedState.Changing,
+        };
+    }
+
     /// <summary>
     /// It depends on no other service, as Safe Mode has few. Windows starts it again whenever it ends without
     /// having been asked to, whatever its exit code.

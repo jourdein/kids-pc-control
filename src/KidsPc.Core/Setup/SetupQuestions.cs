@@ -40,6 +40,49 @@ internal sealed class SetupQuestions(ISetupPc pc, ISetupConsole console)
         return false;
     }
 
+    /// <summary>
+    /// Asks to sign out whoever is signed in, as they could get in the way. False if the parent stops; they can
+    /// also go on anyway.
+    /// </summary>
+    /// <param name="exemptSids">Those who may stay, besides the one running this.</param>
+    public bool KidsAreSignedOut(string[] exemptSids)
+    {
+        while (Others(exemptSids) is { Length: > 0 } others)
+        {
+            console.Say($"""
+
+                Still signed in on this PC: {string.Join(", ", others.Select(o => o.Name))}
+                Please sign them out first: save their work, then in their account open Start, choose the account
+                picture, then Sign out. Switching user is not enough.
+                """);
+            string? answer;
+            do
+            {
+                answer = console.Ask("Type CHECK to look again, GO to go on anyway, or STOP: ")?.Trim().ToUpperInvariant();
+                if (answer is null or "STOP")
+                    return false;
+                if (answer == "GO")
+                    return true;
+            }
+            while (answer != "CHECK");
+        }
+        return true;
+    }
+
+    private SetupAccount[] Others(string[] exemptSids)
+    {
+        try
+        {
+            return [.. pc.SignedIn().Where(a => a.Sid != pc.Me.Sid && !exemptSids.Contains(a.Sid, StringComparer.OrdinalIgnoreCase))
+                .DistinctBy(a => a.Sid)];
+        }
+        catch (Exception e)
+        {
+            pc.Log($"Who is signed in could not be read: {e}");
+            return [];
+        }
+    }
+
     /// <summary>The settings a new install starts with.</summary>
     public Settings? NewSettings(bool testMode)
     {

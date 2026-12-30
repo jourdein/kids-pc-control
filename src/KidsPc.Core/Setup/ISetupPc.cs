@@ -40,6 +40,9 @@ public interface ISetupPc
 
     string AccountName(string sid);
 
+    /// <summary>Everyone signed in to Windows, also after switching user.</summary>
+    IReadOnlyList<SetupAccount> SignedIn();
+
     /// <summary>The PC's time zone by its IANA name, or null if it has none.</summary>
     string? TimeZone();
 
@@ -53,8 +56,11 @@ public interface ISetupPc
 
     FolderState DataFolder();
 
-    /// <summary>Puts an empty folder that only SYSTEM and administrators can open in place of what is there.</summary>
-    void MakeCleanDataFolder();
+    /// <summary>
+    /// Puts a folder that only SYSTEM and administrators can open in place of what is there. The settings are in
+    /// it from the start, so that a power loss cannot leave an empty one.
+    /// </summary>
+    void ReplaceDataFolder(Settings settings, ControlState state);
 
     /// <summary>Like <see cref="StateStore.Load"/>. Call it only if the folder is safe or open.</summary>
     (Settings, ControlState)? Load();
@@ -73,7 +79,13 @@ public interface ISetupPc
     /// <summary>Copies the program next to where it will be installed.</summary>
     void StageProgram();
 
-    /// <summary>Waits until no lock screen is using the installed files. Throws if that takes too long.</summary>
+    /// <summary>Deletes that copy, and nothing else.</summary>
+    void DropStagedProgram();
+
+    /// <summary>
+    /// Waits until no lock screen is using the installed files, and ends anything else that is. Throws if that
+    /// takes too long.
+    /// </summary>
     void WaitUntilUnused();
 
     /// <summary>Puts the copy in place and keeps the earlier version.</summary>
@@ -82,8 +94,8 @@ public interface ISetupPc
     /// <summary>Puts the earlier version back, if there was one.</summary>
     void RestoreProgram();
 
-    /// <summary>Deletes the copy and the earlier version, but not what is installed.</summary>
-    void DropSpareProgram();
+    /// <summary>Deletes the earlier version. Only for when the new one is known to work.</summary>
+    void DropEarlierProgram();
 
     ServiceState Service();
 
@@ -113,15 +125,15 @@ public interface ISetupPc
     void TurnInternetOn();
 
     /// <summary>
-    /// Call it last, as it may be the program that is running. Returns false if Windows deletes the rest when
-    /// the PC restarts.
+    /// It may be the program that is running. Returns false if Windows deletes the rest when the PC restarts.
     /// </summary>
     bool RemoveProgram();
 
     void RemoveData();
 
     /// <summary>
-    /// Until disposed, Ctrl+C does nothing. If the window is closed, tries to start the service, if asked to.
+    /// Until disposed, Ctrl+C does nothing. If asked to, another process starts the service should this one be
+    /// ended before that. It never throws.
     /// </summary>
     IDisposable HoldOffInterruptions(bool startService);
 

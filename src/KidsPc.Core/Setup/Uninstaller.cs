@@ -10,7 +10,9 @@ internal sealed class Uninstaller(ISetupPc pc, ISetupConsole console)
 
     public bool Run()
     {
-        if (!new SetupQuestions(pc, console).Confirm("This removes parental control from this PC, with its PIN, breaks and all other settings. Go on?"))
+        var questions = new SetupQuestions(pc, console);
+        if (!questions.Confirm("This removes parental control from this PC, with its PIN, breaks and all other settings. Go on?")
+            || !questions.KidsAreSignedOut([]))
         {
             console.Say("Stopped. Nothing was changed.");
             return false;
@@ -46,14 +48,15 @@ internal sealed class Uninstaller(ISetupPc pc, ISetupConsole console)
             reg delete HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\KidsPc /f
             """);
         Try("Closing the control page's way through the firewall", pc.DisallowPage, DeleteRule(PageAddress.RuleName));
-        Try("Deleting the settings", pc.RemoveData, """
-            Restart the PC, then delete the folders in C:\ProgramData whose names start with KidsPc.
-            """);
 
-        // Last, as this may be the program that is running.
+        // A lock screen that is still up writes to its log, which would bring the data folder back.
+        Try("Waiting for lock screens to close (at most a few minutes)", pc.WaitUntilUnused, "Restart the PC, then run uninstall again.");
         var all = true;
         Try("Deleting the program", () => all = pc.RemoveProgram(), """
             Restart the PC, then delete the folders in C:\Program Files whose names start with KidsPc.
+            """);
+        Try("Deleting the settings", pc.RemoveData, """
+            Restart the PC, then delete the folders in C:\ProgramData whose names start with KidsPc.
             """);
 
         console.Say();

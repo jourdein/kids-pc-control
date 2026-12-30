@@ -313,7 +313,7 @@ public class InstallerTests
     [Fact]
     public void AFailedStepOfAFreshInstallLeavesNothing()
     {
-        foreach (var step in ChangesOf(() => new(), Fresh, "install").Except(["DropSpareProgram", "EnsureCertificate"]))
+        foreach (var step in ChangesOf(() => new(), Fresh, "install").Except(["DropEarlierProgram", "EnsureCertificate"]))
         {
             var pc = new FakeSetupPc { Fail = c => { if (c == step) throw new IOException("made to fail"); } };
             var console = new FakeConsole(Fresh);
@@ -329,7 +329,7 @@ public class InstallerTests
     public void AFailedStepOfAnUpdateLeavesTheOldVersionRunning()
     {
         foreach (var step in ChangesOf(() => FakeSetupPc.WithInstall(true), Update, "install").Distinct()
-            .Except(["DropSpareProgram", "EnsureCertificate"]))
+            .Except(["DropEarlierProgram", "EnsureCertificate"]))
         {
             // Only the first time, as the same step may be needed to go back.
             var pc = FakeSetupPc.WithInstall(true);
@@ -371,7 +371,7 @@ public class InstallerTests
 
         Assert.Equal(1, Run(pc, console, "install"));
 
-        Assert.Contains("NOT running", console.Shown);
+        Assert.Contains("NOT controlled now", console.Shown);
     }
 
     [Theory]
@@ -546,5 +546,158 @@ public class InstallerTests
         Assert.Contains("install", console.Shown);
         Assert.Equal(0, Run(_new, new(Update), "install"));
         AssertWorks(_new);
+    }
+
+    [Fact]
+    public void AStepThatKeepsFailingNeverLosesTheOldVersionOrLiesAboutIt()
+    {
+        var steps = ChangesOf(() => FakeSetupPc.WithInstall(), Update, "install").Append("SwapProgram, half done").Distinct()
+            .Except(["DropEarlierProgram", "EnsureCertificate"]).ToList();
+        foreach (var step in steps)
+        foreach (var alsoRestore in new[] { false, true })
+        {
+            var pc = FakeSetupPc.WithInstall();
+            pc.Fail = c =>
+            {
+                if (c == step || (alsoRestore && c == "RestoreProgram"))
+                    throw new IOException("made to fail");
+            };
+            var console = new FakeConsole(Update);
+
+            Assert.True(Run(pc, console, "install") == 1, step);
+
+            Assert.True(pc.HasOldVersion, step);
+            var works = pc is { ServiceNow: ServiceState.Running, Installed: FakeSetupPc.OldVersion };
+            if (!works)
+                Assert.DoesNotContain("The version you had is running again", console.Shown);
+            if (pc.ServiceNow != ServiceState.Running)
+                Assert.Contains("NOT controlled now", console.Shown);
+
+            pc.Fail = _ => { };
+            Assert.Equal(0, Run(pc, new(Update), "install"));
+            AssertWorks(pc);
+        }
+    }
+
+    [Theory]
+    [InlineData("Stopping")]
+    [InlineData("Saving")]
+    [InlineData("Putting the program")]
+    [InlineData("Starting")]
+    public void AWindowThatHasGoneDoesNotLeaveThePcUncontrolled(string when)
+    {
+        var pc = FakeSetupPc.WithInstall();
+
+        SetupCommands.Run(["install"], pc, new FakeConsole(Update) { GoneAt = when });
+
+        Assert.Equal(ServiceState.Running, pc.ServiceNow);
+        Assert.False(pc.Holding);
+        Assert.True(pc.Installed is not null && pc.Folder == FolderState.Safe);
+    }
+
+    [Theory]
+    [InlineData("Stopping")]
+    [InlineData("Saving")]
+    public void AWindowThatGoesDuringAPinChangeDoesNotEither(string when)
+    {
+        var pc = FakeSetupPc.WithInstall();
+
+        SetupCommands.Run(["reset-pin"], pc, new FakeConsole("654321", "654321") { GoneAt = when });
+
+        AssertWorksWithAnyPin(pc);
+    }
+
+    private static void AssertWorksWithAnyPin(FakeSetupPc pc)
+    {
+        Assert.Equal(ServiceState.Running, pc.ServiceNow);
+        Assert.NotNull(pc.Saved);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheAddressIsFoundBeforeTheServiceStops(bool settingsWereLost)
+    {
+        var pc = FakeSetupPc.WithInstall();
+        if (settingsWereLost)
+            pc.Saved = null;
+
+        Assert.Equal(0, Run(pc, new(settingsWereLost ? Fresh : Update), "install"));
+
+        Assert.False(pc.WastedTimeWhileStopped);
+        Assert.NotNull(pc.CertificateFor);
+    }
+
+    [Theory]
+    [InlineData(FolderState.Safe)]
+    [InlineData(FolderState.Unsafe)]
+    public void WithoutUsableSettingsAFailureDoesNotClaimThatThePcIsControlled(FolderState folder)
+    {
+        var pc = FakeSetupPc.WithInstall();
+        (pc.Saved, pc.Folder) = (null, folder);
+        pc.Fail = c => { if (c == "RegisterService") throw new IOException("made to fail"); };
+        var console = new FakeConsole(Fresh);
+
+        Assert.Equal(1, Run(pc, console, "install"));
+
+        Assert.DoesNotContain("running again", console.Shown);
+        Assert.Contains("NOT controlled now", console.Shown);
+        Assert.Contains("Run install again", console.Shown);
+    }
+
+    [Fact]
+    public void APowerLossNeverLosesSettingsFromAFolderThatOthersCanOpen()
+    {
+        FakeSetupPc Open()
+        {
+            var pc = FakeSetupPc.WithInstall();
+            pc.Folder = FolderState.Open;
+            return pc;
+        }
+
+        for (var lasts = 1; lasts <= ChangesOf(Open, Update, "install").Count; lasts++)
+        {
+            var pc = Open();
+            pc.PowerLastsFor = lasts;
+            Run(pc, new(Update), "install");
+            Assert.True(pc.PowerLost);
+            pc.Restart();
+
+            Assert.Equal(ActionKind.LockNow, pc.Saved!.Value.Item2.Action);
+        }
+    }
+
+    [Theory]
+    [InlineData("install")]
+    [InlineData("repair")]
+    [InlineData("uninstall")]
+    public void KidsWhoAreSignedInAreNamedBeforeAnythingChanges(string command)
+    {
+        var pc = FakeSetupPc.WithInstall();
+        SetupAccount kids = new("PC\\kids", FakeWindowsPc.KidSid);
+        pc.OthersSignedIn.Enqueue([kids]);
+        pc.OthersSignedIn.Enqueue([kids]);
+        string[] before = command switch { "install" => ["yes"], "repair" => ["yes", .. Fresh[..^1]], _ => ["yes"] };
+        var stopped = new FakeConsole([.. before, "stop"]);
+
+        Assert.Equal(1, Run(pc, stopped, command));
+        Assert.Empty(pc.Changes);
+        Assert.Contains("PC\\kids", stopped.Shown);
+
+        string[] after = command == "uninstall" ? [] : ["yes"];
+        var checkedAgain = new FakeConsole([.. before, "what", "check", .. after]);
+        Assert.Equal(0, Run(pc, checkedAgain, command)); // Signed out by the second look.
+        Assert.Equal(0, checkedAgain.Unused);
+    }
+
+    [Fact]
+    public void AnUpdateCanGoOnWithKidsSignedIn()
+    {
+        var pc = FakeSetupPc.WithInstall();
+        pc.OthersSignedIn.Enqueue([new("PC\\kids", FakeWindowsPc.KidSid)]);
+
+        Assert.Equal(0, Run(pc, new("yes", "go", "yes"), "install"));
+
+        AssertWorks(pc);
     }
 }
