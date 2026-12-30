@@ -130,3 +130,14 @@ Ruling: `install` over an existing install is the update path, and turns test mo
 Ruling: the program keeps the name KidsPc.Service.exe — renaming gains nothing — the plan's KidsPc.exe is superseded.
 Ruling: the inbound firewall rule is limited to the service program — a kid's program cannot take the port and catch the PIN from the phone — none if wrong.
 Ruling: only the installing administrator is exempt, as planned; other administrator accounts are listed and must be confirmed as not the kids'.
+Task 8: implemented 82cb6ff, 15fa6df, 2ca019f (Core 512, Web 116, page 27; build 0 warnings), DONE_WITH_CONCERNS (nothing run on Windows), base e03fb0b. Review dispatched.
+Ruling: closing the lock screens for an update is asked through a file in the protected data folder, not a custom service control — Windows lets every local user send those — none if wrong.
+Task 8 review 1: Needs fixes. Important 1: undoing a failed update can delete the only working version (path C reproduced). Fix round 1 sent with minors 1, 2, 4-10.
+Ruling: all minors except 3 go into round 1 — a person tests this once by hand and it guards the PC being controlled — moderate diff.
+Ruling: minor 3 (power loss between two renames) is accepted — a fraction of a second, install again recovers — the PC is uncontrolled until then.
+Task 8: round 1 fixes in 4d2f77a, e46009e (Core 541, Web 116, page 27); re-review dispatched.
+Task 8: fix round 1/5 (10 addressed, 0 open; commits 2ca019f..e46009e)
+Task 8: complete (commits e03fb0b..e46009e, review clean). Core 541, Web 116, page 27; build 0 warnings.
+Task 8: minor (deferred): the guard gives up after one look at a busy running-file, so retry for about 2 s; a left-over .old can be the wrong version to go back to; a failed DataFolder.Replace leaves its .new copy (with the PIN hash, protected) behind; power loss between two renames leaves the PC uncontrolled until install is run again; each crash may leave a small certificate key file.
+Carry to Task 9: close the window during "Stopping parental control" and check that the service comes back; update with a kid signed in, and while locked; Safe Mode; real iPhone or Android phone and Mac accepting the certificate.
+WAITING for the user's results of WINDOWS-RULES-TRIAL.md first, then WINDOWS-INSTALL.md (setup zip: publish/KidsPc-setup.zip, only on this Mac).

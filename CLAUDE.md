@@ -13,9 +13,10 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 
 ## Status
 
-- Tasks 1-7 are built and reviewed. The user approved the control page as it is.
+- Tasks 1-8 are built and reviewed. The user approved the control page as it is.
 - Both Windows trials passed on the kids' PC (lock screen 2026-12-29, service 2026-12-30; one monitor).
-- Task 7's code has not run on Windows. The user's result of `WINDOWS-RULES-TRIAL.md` is still to come.
+- The code of Tasks 7 and 8 has not run on Windows. The user's results of `WINDOWS-RULES-TRIAL.md`, then
+  `WINDOWS-INSTALL.md`, are still to come.
 
 ## Build and test (on the Mac)
 
@@ -28,7 +29,7 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 
 ## Layout
 
-- `src/KidsPc.Core`: rules, PIN and saved state. No Windows code. Only `Controller` changes state. Put new
+- `src/KidsPc.Core`: rules, PIN, saved state and setup (`Setup/`). No Windows code. Only `Controller` changes state. Put new
   logic here, where it can be tested on the Mac.
 - `src/KidsPc.Web`: the API and the page (`wwwroot`, embedded in the DLL).
 - `src/KidsPc.Cover`: the lock screen (WPF), on its own Windows desktop.
