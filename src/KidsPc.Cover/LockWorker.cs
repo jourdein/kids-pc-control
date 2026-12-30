@@ -38,6 +38,7 @@ internal static class LockWorker
             return 1;
         }
 
+        DesktopDiagnostics.WatchSwitches();
         bool ok = false;
         var ui = new Thread(() =>
         {

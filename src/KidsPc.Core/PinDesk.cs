@@ -23,9 +23,16 @@ public static class PinDesk
             return tryAgain;
         }
 
+        if (result == PinResult.Wrong)
+            log.Write("Wrong PIN at the PC.");
+
         // The fifth wrong try starts a pause.
         if (PausedUntil(controller) is { } until)
+        {
+            if (result == PinResult.Wrong)
+                log.Write($"PIN entry at the PC is paused until {until:HH:mm}.");
             return new(PinOutcome.Paused, until);
+        }
         if (result != PinResult.Ok)
             return new(PinOutcome.Wrong, null);
 

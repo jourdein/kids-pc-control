@@ -63,6 +63,22 @@ public sealed class PinDeskTests : IDisposable
         Assert.True(c.Current.Locked);
     }
 
+    [Fact]
+    public void WrongPinsAndThePauseAreLoggedWithoutThePin()
+    {
+        var c = Locked();
+        Try(c, TestPc.WrongPin);
+        Assert.Contains("Wrong PIN at the PC", Log);
+        Assert.DoesNotContain("paused", Log);
+
+        for (var i = 0; i < 6; i++) // The fifth starts the pause. Tries during it are not logged.
+            Try(c, TestPc.WrongPin);
+
+        Assert.Equal(5, Log.Split("Wrong PIN at the PC").Length - 1);
+        Assert.Equal(1, Log.Split("paused until 10:05").Length - 1);
+        Assert.DoesNotContain(TestPc.WrongPin, Log);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-15)]

@@ -15,6 +15,8 @@ internal static class NativeMethods
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint MB_ICONINFORMATION = 0x0040;
     public const uint MB_SETFOREGROUND = 0x00010000;
+    public const uint EVENT_SYSTEM_DESKTOPSWITCH = 0x0020;
+    public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;
     public const uint WTS_CURRENT_SESSION = 0xFFFFFFFF;
     public const int WTSConnectState = 8;
@@ -50,6 +52,18 @@ internal static class NativeMethods
 
     [StructLayout(LayoutKind.Sequential)]
     public record struct RECT(int Left, int Top, int Right, int Bottom);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam, lParam;
+        public uint time;
+        public int ptX, ptY;
+    }
+
+    public delegate void WinEventProc(IntPtr hook, uint eventId, IntPtr window, int objectId, int childId, uint thread, uint time);
 
     [return: MarshalAs(UnmanagedType.Bool)]
     public delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, ref RECT bounds, IntPtr data);
@@ -94,6 +108,17 @@ internal static class NativeMethods
     /// <summary>Zero is a normal answer: no window has the foreground.</summary>
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    /// <summary>
+    /// Calls back on the calling thread, which needs a message loop. The hook ends with the thread. Zero is a
+    /// failure, for which no error code is documented.
+    /// </summary>
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc callback, uint process, uint thread, uint flags);
+
+    /// <summary>Returns 0 for WM_QUIT and -1 for an error.</summary>
+    [DllImport("user32.dll", EntryPoint = "GetMessageW", ExactSpelling = true, SetLastError = true)]
+    public static extern int GetMessage(out MSG message, IntPtr window, uint filterMin, uint filterMax);
 
     [DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     public static extern int MessageBox(IntPtr owner, string text, string caption, uint type);

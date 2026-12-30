@@ -37,6 +37,9 @@ internal static class LockDesktop
         bool ready = false;
         GuardResult guarded = GuardResult.NeverInFront;
         uint? workerExit = null;
+        var looks = new DesktopLooks(TimeProvider.System);
+        DesktopDiagnostics.WatchSwitches();
+        DesktopDiagnostics.WatchLogonUI();
         try
         {
             lockDesktop = CreateLockDesktop();
@@ -46,7 +49,7 @@ internal static class LockDesktop
             ready = WaitHandle.WaitAny([stop.WaitHandle, worker, windowsReady], ReadyLimit) == 2;
             if (ready)
             {
-                guarded = Guard(lockDesktop, worker, stop);
+                guarded = Guard(lockDesktop, worker, looks, stop);
                 if (guarded == GuardResult.NeverInFront) CoverLog.Write("The lock was never shown.");
             }
             else
@@ -75,6 +78,7 @@ internal static class LockDesktop
                 bool closed = CloseDesktop(lockDesktop);
                 CoverLog.Write($"CloseDesktop({LockName}): {Result(closed)}");
             }
+            CoverLog.Write($"Looks during the lock: {looks}. Desktop switches reported by Windows: {DesktopDiagnostics.Switches}.");
         }
         return (int)CoverExit.From(ready, guarded, workerExit);
     }
@@ -87,7 +91,7 @@ internal static class LockDesktop
     }
 
     /// <summary>Keeps the lock showing until stopped, or until it turns out not to stay in front.</summary>
-    private static GuardResult Guard(IntPtr lockDesktop, WaitHandle worker, CancellationToken stop)
+    private static GuardResult Guard(IntPtr lockDesktop, WaitHandle worker, DesktopLooks looks, CancellationToken stop)
     {
         var watch = new FrontWatch(TimeProvider.System);
         bool shown = false;
@@ -95,6 +99,7 @@ internal static class LockDesktop
         do
         {
             string? active = InputDesktop.GetName();
+            looks.Note(active);
             if (active != previous) CoverLog.Write($"Active desktop: {previous ?? "unknown"} -> {active ?? "unknown"}");
 
             bool sessionActive = active is not (LockName or SignInName) && InputDesktop.SessionIsActive();
