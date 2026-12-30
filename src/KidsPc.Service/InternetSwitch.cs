@@ -7,9 +7,15 @@ namespace KidsPc.Service;
 /// <summary>The real Windows Firewall behind <see cref="InternetRuleKeeper"/>, which decides what to change.</summary>
 internal sealed class InternetSwitch : IFirewall
 {
-    /// <summary>Turns the internet on for good, for when parental control is removed. Throws if the rule stays.</summary>
-    public static void RemoveRule(LogFile log) =>
-        new InternetRuleKeeper(new InternetSwitch(), InternetRule.Name, TimeProvider.System, log).Apply(on: true);
+    /// <summary>
+    /// Turns the internet on for good, for when parental control is removed. Also removes what a trial may have
+    /// left. Throws if a rule stays.
+    /// </summary>
+    public static void RemoveRules(LogFile log)
+    {
+        foreach (string name in new[] { InternetRule.Name, InternetRule.TrialName })
+            new InternetRuleKeeper(new InternetSwitch(), name, TimeProvider.System, log).Apply(on: true);
+    }
 
     public IReadOnlyList<FirewallRule> Rules(string name) => WithRules(name, found => found.Select(Read).ToList());
 
@@ -120,7 +126,7 @@ internal sealed class InternetSwitch : IFirewall
         }
     });
 
-    private static T WithPolicy<T>(Func<INetFwPolicy2, T> use)
+    internal static T WithPolicy<T>(Func<INetFwPolicy2, T> use)
     {
         var policy = Create<INetFwPolicy2>("HNetCfg.FwPolicy2");
         try
@@ -133,10 +139,10 @@ internal sealed class InternetSwitch : IFirewall
         }
     }
 
-    private static T Create<T>(string name) =>
+    internal static T Create<T>(string name) =>
         (T)Activator.CreateInstance(Type.GetTypeFromProgID(name, throwOnError: true)!)!;
 
-    private static void Release(object? com)
+    internal static void Release(object? com)
     {
         if (com is not null) Marshal.ReleaseComObject(com);
     }

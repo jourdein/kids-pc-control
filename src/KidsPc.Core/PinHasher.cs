@@ -49,7 +49,7 @@ public static class PinHasher
             throw new ArgumentException("A PIN must be exactly 6 digits.", nameof(pin));
     }
 
-    private static bool IsPin(string? pin) => pin is { Length: 6 } && pin.All(char.IsAsciiDigit);
+    internal static bool IsPin(string? pin) => pin is { Length: 6 } && pin.All(char.IsAsciiDigit);
 
     private static byte[] Derive(string pin, byte[] salt, int iterations) =>
         Rfc2898DeriveBytes.Pbkdf2(pin, salt, iterations, HashAlgorithmName.SHA256, HashLength);

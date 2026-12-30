@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace KidsPc.Service;
 
-internal static class NativeMethods
+internal static partial class NativeMethods
 {
     public const uint WTS_ACTIVE = 0;
     public const int ERROR_ACCESS_DENIED = 5;

@@ -5,6 +5,7 @@ using KidsPc.Service;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
+using Microsoft.Extensions.Logging;
 
 if (args is ["trial"] or ["trial", "rules"])
 {
@@ -18,13 +19,13 @@ if (args is ["trial", RuleGuard.Argument, var trial, var ready] && uint.TryParse
     return IsSystemInSessionZero() ? RuleGuard.Run(trialId, ready) : 1;
 
 if (args is not [] || !WindowsServiceHelpers.IsWindowsService())
-{
-    Console.Error.WriteLine("KidsPc.Service runs as a Windows service. To try the lock screen, use: trial. To try the other rules: trial rules");
-    return 1;
-}
+    return SetupCommands.Run(args, new SetupPc(), new SetupConsole());
 
-HostApplicationBuilder builder = Host.CreateApplicationBuilder();
-builder.Services.AddWindowsService(options => options.ServiceName = "KidsPc");
+// Empty, so that neither environment variables nor settings files have a say.
+HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(null);
+builder.Services.AddWindowsService(options => options.ServiceName = ServiceManager.Name);
+builder.Logging.ClearProviders(); // The service has a log of its own.
+builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = LockService.StopLimit);
 builder.Services.AddHostedService(_ => new LockService(ServiceFolder.Path, LockService.OpenLog()));
 await builder.Build().RunAsync();
 return 0;
