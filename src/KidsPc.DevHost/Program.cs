@@ -20,7 +20,7 @@ try
     new StateStore(folder).Save(
         new Settings("Asia/Kuala_Lumpur",
             [new(DayOfWeek.Monday, new(13, 0), new(15, 0)), new(DayOfWeek.Monday, new(16, 0), new(18, 0))],
-            [new("roblox", "Roblox", ["RobloxPlayerBeta"], ["\\Roblox\\"], true)],
+            [AppRules.Roblox],
             true, [], [], PinHasher.Hash(pin), false),
         new ControlState(ActionKind.None, null, null, false, [], []));
 

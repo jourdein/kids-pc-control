@@ -19,7 +19,7 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
     private static readonly TimeSpan TestModeLimit = TimeSpan.FromMinutes(2);
 
     private readonly Dictionary<uint, SessionStatus> _sessions = [];
-    private readonly Dictionary<string, string> _failures = [];
+    private readonly Steps _steps = new(log.Write);
     private Orders _orders = new(null, _ => false);
     private Warning? _warning;
     private long? _lockedSince;
@@ -285,22 +285,5 @@ public sealed class Enforcer(SettingsLoader loader, IWindowsPc windows, TimeProv
         status.Disconnecting = false;
     }
 
-    /// <summary>Runs one step, logging a failure once however often it repeats.</summary>
-    private void Step(string name, Action action)
-    {
-        try
-        {
-            action();
-            if (_failures.Remove(name))
-                log.Write($"{name}: works again.");
-        }
-        catch (Exception e)
-        {
-            var failure = e.ToString();
-            if (_failures.TryGetValue(name, out var last) && last == failure)
-                return;
-            _failures[name] = failure;
-            log.Write($"{name} failed: {failure}");
-        }
-    }
+    private void Step(string name, Action action) => _steps.Run(name, action);
 }

@@ -17,15 +17,6 @@ public class Controller
     private const int LongestTimerMinutes = 720;
     private const int MaxSessions = 20;
 
-    // Closing these would break Windows.
-    private static readonly HashSet<string> WindowsProcesses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "system", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost",
-        "fontdrvhost", "dwm", "explorer", "sihost", "logonui", "taskhostw", "ctfmon", "userinit", "lsaiso",
-    };
-
-    private const string OwnProcessPrefix = "KidsPc";
-
     // Characters Windows does not allow in a file name.
     private const string PathCharacters = "\\/:*?\"<>|";
 
@@ -209,8 +200,7 @@ public class Controller
             throw new ArgumentException("An app needs a name and a process name.");
         if (processName.Any(c => char.IsControl(c) || PathCharacters.Contains(c)))
             throw new ArgumentException("A process name is a file name, not a path.", nameof(processName));
-        if (WindowsProcesses.Contains(processName)
-            || processName.StartsWith(OwnProcessPrefix, StringComparison.OrdinalIgnoreCase))
+        if (AppRules.IsProtected(processName))
             throw new ArgumentException("Windows or parental control needs that process.", nameof(processName));
         if (_settings.Apps.Any(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
             || a.ProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase)))

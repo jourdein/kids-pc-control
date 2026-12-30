@@ -7,6 +7,9 @@ namespace KidsPc.Service;
 internal static class NativeMethods
 {
     public const uint WTS_ACTIVE = 0;
+    public const int ERROR_ACCESS_DENIED = 5;
+    public const int ERROR_INVALID_PARAMETER = 87;
+    public const int ERROR_INSUFFICIENT_BUFFER = 122;
     public const int ERROR_NO_TOKEN = 1008;
 
     public const uint TOKEN_ASSIGN_PRIMARY = 0x0001;
@@ -20,6 +23,7 @@ internal static class NativeMethods
     public const int TokenSessionId = 12;
 
     public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    public const uint PROCESS_TERMINATE = 0x0001;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint STILL_ACTIVE = 259;
 
@@ -102,6 +106,28 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint processId);
+
+    /// <summary>If neededBytes equals bytes, there may be more.</summary>
+    [DllImport("kernel32.dll", EntryPoint = "K32EnumProcesses", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumProcesses([Out] uint[] ids, uint bytes, out uint neededBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
+
+    /// <param name="size">In characters. On success, the length without the null character.</param>
+    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, [Out] char[] path, ref uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+
+    /// <summary>Returns 0, or an error code. The addresses are in network byte order. It can take seconds.</summary>
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    public static extern uint SendARP(uint destination, uint source, [Out] byte[] mac, ref uint macLength);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

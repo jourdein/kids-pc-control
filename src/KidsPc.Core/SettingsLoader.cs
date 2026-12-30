@@ -6,6 +6,9 @@ public sealed class SettingsLoader(Func<Controller> load, TimeProvider clock, Lo
 {
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(10);
 
+    // The home check alone tries to save again every 10 seconds.
+    private readonly RepeatLog _saveFailures = new(clock, log);
+
     private volatile Controller? _controller;
     private long? _triedAt;
 
@@ -24,7 +27,7 @@ public sealed class SettingsLoader(Func<Controller> load, TimeProvider clock, Lo
         try
         {
             var controller = load();
-            controller.SaveFailed += e => log.Write($"A change could not be saved: {e}");
+            controller.SaveFailed += e => _saveFailures.Write($"A change could not be saved: {e}");
             _ = controller.Current; // Settings that load may still be unusable, such as an unknown time zone.
             _controller = controller;
             Damaged = false;
