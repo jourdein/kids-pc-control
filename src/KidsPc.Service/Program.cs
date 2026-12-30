@@ -6,16 +6,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
-if (args is ["trial"])
+if (args is ["trial"] or ["trial", "rules"])
 {
-    if (IsSystemInSessionZero()) return await ServiceTrial.RunAsync();
-    Console.Error.WriteLine($"The trial must run as SYSTEM, without -i. From an administrator prompt: psexec -s \"{Environment.ProcessPath}\" trial");
+    if (IsSystemInSessionZero()) return await (args.Length == 1 ? ServiceTrial.RunAsync() : RulesTrial.RunAsync());
+    Console.Error.WriteLine($"The trial must run as SYSTEM, without -i. From an administrator prompt: psexec -s \"{Environment.ProcessPath}\" {string.Join(' ', args)}");
     return 1;
 }
 
 if (args is not [] || !WindowsServiceHelpers.IsWindowsService())
 {
-    Console.Error.WriteLine("KidsPc.Service runs as a Windows service. To try the lock screen, use: trial");
+    Console.Error.WriteLine("KidsPc.Service runs as a Windows service. To try the lock screen, use: trial. To try the other rules: trial rules");
     return 1;
 }
 
