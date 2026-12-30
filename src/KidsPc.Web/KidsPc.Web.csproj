@@ -6,6 +6,9 @@
     <EmbeddedResource Include="wwwroot\**" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.8.1" />
+  </ItemGroup>
+  <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\KidsPc.Core\KidsPc.Core.csproj" />
   </ItemGroup>

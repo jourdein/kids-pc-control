@@ -28,13 +28,20 @@ public static class AppRules
     /// <param name="path">The program's full path on Windows.</param>
     public static bool IsBlocked(BlockedApp[] apps, string path)
     {
-        var name = WithoutExe(path[(path.LastIndexOf('\\') + 1)..]);
+        var name = ProgramName(path);
         return !IsProtected(name) && apps.Any(app => app.Blocked
             && (app.ProcessNames.Any(n => !string.IsNullOrWhiteSpace(n)
                     && WithoutExe(n.Trim()).Equals(name, StringComparison.OrdinalIgnoreCase))
                 || app.PathContains.Any(p => !string.IsNullOrWhiteSpace(p)
                     && path.Contains(p, StringComparison.OrdinalIgnoreCase))));
     }
+
+    /// <summary>The name in a full path on Windows, without ".exe".</summary>
+    internal static string ProgramName(string path) => WithoutExe(path[(path.LastIndexOf('\\') + 1)..]);
+
+    /// <summary>The sessions in which apps are blocked. Session 0 is Windows' own services.</summary>
+    internal static HashSet<uint> SessionsWithRules(IEnumerable<UserSession> sessions, string[] exemptSids) =>
+        [.. sessions.Where(s => s.Id != 0 && !exemptSids.Contains(s.Sid, StringComparer.OrdinalIgnoreCase)).Select(s => s.Id)];
 
     private static string WithoutExe(string name) =>
         name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;

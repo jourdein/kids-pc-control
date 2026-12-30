@@ -11,11 +11,7 @@ public sealed class AppCloser(IPrograms windows, TimeProvider clock, LogFile log
         if (!apps.Any(a => a.Blocked))
             return;
 
-        // Session 0 is Windows' own services.
-        var sessions = windows.Sessions()
-            .Where(s => s.Id != 0 && !exemptSids.Contains(s.Sid, StringComparer.OrdinalIgnoreCase))
-            .Select(s => s.Id)
-            .ToHashSet();
+        var sessions = AppRules.SessionsWithRules(windows.Sessions(), exemptSids);
         if (sessions.Count == 0)
             return;
 

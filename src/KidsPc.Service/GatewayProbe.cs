@@ -24,6 +24,10 @@ internal static class GatewayProbe
     /// <summary>Every gateway, with null for one that does not answer.</summary>
     public static IReadOnlyList<(Gateway Gateway, string? Mac)> Ask() => HomeCheck.Ask(Gateways(), Mac, AnswerLimit);
 
+    /// <summary>This PC's own address, at home if it is there. Null without a network.</summary>
+    public static IPAddress? OwnAddress(string[] homeMacs) =>
+        PageAddress.Choose([.. Ask().Select(g => (g.Gateway.Source, g.Mac))], homeMacs);
+
     private static List<Gateway> Gateways()
     {
         var gateways = new List<Gateway>();
