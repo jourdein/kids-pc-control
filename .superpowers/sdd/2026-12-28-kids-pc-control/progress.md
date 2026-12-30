@@ -124,3 +124,9 @@ Task 7: fix round 1/5 (4 addressed, 0 open; commits a9c874f..65bf903)
 Task 7: complete (commits 4b3a25d..65bf903, review clean). Core 421, Web 107, page 27; build 0 warnings.
 Task 7: minor (deferred): if the guard dies mid-trial the console only says "Internet ON"; job breakaway refusal is only in the log; a proxy or VPN server on the home network still gets out; time a powered-off router (SendARP cache).
 WAITING for the user's result of WINDOWS-RULES-TRIAL.md: firewall, Roblox names and paths, router MAC, Ctrl+C clean-up, Ctrl+Alt+Del log lines.
+User approved starting Task 8 on 2026-12-30, while the rules trial is still to be run. Its result may still change Task 7's code.
+Ruling: certificate valid 800 days and renewed by the service, not 10 years — Apple devices reject server certificates over 825 days (support.apple.com/103769), and the parent uses a Mac — costs one more browser warning about every two years.
+Ruling: `install` over an existing install is the update path, and turns test mode off unless --test is given — there was no way to update or to leave test mode — small.
+Ruling: the program keeps the name KidsPc.Service.exe — renaming gains nothing — the plan's KidsPc.exe is superseded.
+Ruling: the inbound firewall rule is limited to the service program — a kid's program cannot take the port and catch the PIN from the phone — none if wrong.
+Ruling: only the installing administrator is exempt, as planned; other administrator accounts are listed and must be confirmed as not the kids'.
