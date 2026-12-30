@@ -44,7 +44,7 @@ internal static class RulesTrial
                 If the internet stays off afterwards, run these as administrator:
                 {RemoveCommands}
                 """);
-            using RuleGuard? guard = StartGuard();
+            using GuardProcess? guard = StartGuard();
             await Task.WhenAll(
                 Steps.Repeat("Blocking Roblox", TimeSpan.FromSeconds(1), RobloxStep(), Problem, stop.Token),
                 Steps.Repeat("Switching the internet", TimeSpan.FromSeconds(1), InternetStep(guard), Problem, stop.Token),
@@ -67,7 +67,7 @@ internal static class RulesTrial
     }
 
     /// <summary>Null if there is none, and then the internet stays on.</summary>
-    private static RuleGuard? StartGuard()
+    private static GuardProcess? StartGuard()
     {
         try
         {
@@ -81,7 +81,7 @@ internal static class RulesTrial
         }
     }
 
-    private static Action InternetStep(RuleGuard? guard)
+    private static Action InternetStep(GuardProcess? guard)
     {
         var firewall = new InternetSwitch();
         var keeper = Keeper();
