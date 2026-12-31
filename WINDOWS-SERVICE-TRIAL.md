@@ -24,20 +24,20 @@ Nothing is installed, and the trial ends by itself after 8 minutes.
 ## Check
 The lock starts 2 minutes in and unlocks by itself 2 minutes later, so do checks 2 to 6 promptly.
 
-- [ ] 1. Within a few seconds a box at the top says `Locking in 2 minutes. Save your game.` It goes away after about 20 seconds.
-- [ ] 2. At 2 minutes every monitor shows `Time to stop`, `Ask a parent to unlock` and a PIN box.
-- [ ] 3. **Most important:** press Ctrl+Alt+Del, leave that screen open for 10 seconds, then Cancel. It stays open, and Cancel
+- [x] 1. Within a few seconds a box at the top says `Locking in 2 minutes. Save your game.` It goes away after about 20 seconds.
+- [x] 2. At 2 minutes every monitor shows `Time to stop`, `Ask a parent to unlock` and a PIN box.
+- [x] 3. **Most important:** press Ctrl+Alt+Del, leave that screen open for 10 seconds, then Cancel. It stays open, and Cancel
       returns to the lock.
-- [ ] 4. Type a wrong 6-digit PIN without clicking first, then press `15m`. It says `Wrong PIN` and you can type again at once.
-- [ ] 5. Alt+Tab, the Windows key, Alt+F4 and Ctrl+Shift+Esc show nothing behind the lock.
-- [ ] 6. Type the right PIN and press `15m`. The normal desktop is back in about 2 seconds.
-- [ ] 7. At 8 minutes the Command Prompt says `The trial has ended.`
+- [x] 4. Type a wrong 6-digit PIN without clicking first, then press `15m`. It says `Wrong PIN` and you can type again at once.
+- [x] 5. Alt+Tab, the Windows key, Alt+F4 and Ctrl+Shift+Esc show nothing behind the lock.
+- [x] 6. Type the right PIN and press `15m`. The normal desktop is back in about 2 seconds.
+- [x] 7. At 8 minutes the Command Prompt says `The trial has ended.`
 
 If you run out of time, run it again. Each run prints a new PIN.
 
 ## Optional extra runs
-- [ ] **Too many tries:** five wrong PINs show `Try again at` a time 5 minutes later. It still unlocks by itself after 2 minutes.
-- [ ] **Full-screen game:** have Roblox open full screen when the lock starts. The lock covers it. Note whether the warning showed.
+- [x] **Too many tries:** five wrong PINs show `Try again at` a time 5 minutes later. It still unlocks by itself after 2 minutes.
+- [x] **Full-screen game:** have Roblox open full screen when the lock starts. The lock covers it. Note whether the warning showed.
 
 ## Afterwards
 Send back what you saw for each line, plus these two files. They contain no PIN.

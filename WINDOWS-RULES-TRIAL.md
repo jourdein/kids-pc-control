@@ -20,19 +20,19 @@ RustDesk, you may lose the connection, so sit at the PC. Use an administrator ac
 
 Let it run to the end. The time is shown at the start of each line it prints.
 
-- [ ] 1. In the first minute it prints your router's address and MAC address, then `HOME`.
-- [ ] 2. Open Roblox from the website. It closes within a second or two, and a `Closed ...` line appears.
-- [ ] 3. Open Roblox from the Microsoft Store, if installed. The same happens.
-- [ ] 4. From minute 1 it says `Internet OFF`. Websites fail, but the router's address still opens in a browser.
-- [ ] 5. A video that was already playing also stops, once it has used up what it had loaded.
-- [ ] 6. At minute 4 it says `Internet ON` and websites work again.
-- [ ] 7. At minute 6 it says `The trial has ended. Its firewall rule is gone.`
+- [x] 1. In the first minute it prints your router's address and MAC address, then `HOME`.
+- [x] 2. Open Roblox from the website. It closes within a second or two, and a `Closed ...` line appears.
+- [x] 3. Open Roblox from the Microsoft Store, if installed. The same happens.
+- [x] 4. From minute 1 it says `Internet OFF`. Websites fail, but the router's address still opens in a browser.
+- [x] 5. A video that was already playing also stops, once it has used up what it had loaded.
+- [x] 6. At minute 4 it says `Internet ON` and websites work again.
+- [x] 7. At minute 6 it says `The trial has ended. Its firewall rule is gone.`
 
 If Roblox stays open: in Task Manager, find it under **Details**, right-click, **Open file location**. Note the name and folder.
 
 ## Part 2: stopping it early
 Do this after a full run of part 1.
-- [ ] 8. Run the same line again. After `Internet OFF`, press Ctrl+C. Websites work again within about 15 seconds.
+- [x] 8. Run the same line again. After `Internet OFF`, press Ctrl+C. Websites work again within about 15 seconds.
 
 If they don't, see "If the internet stays off" below, and tell me.
 
@@ -42,8 +42,8 @@ If they don't, see "If the internet stays off" below, and tell me.
     PsExec64.exe -s "C:\Program Files\KidsPcRulesTrial\service\KidsPc.Service.exe" trial
 
 Write down the PIN. The lock starts after 2 minutes.
-- [ ] 9. On the PC's own keyboard, press Ctrl+Alt+Del. Count to 10 with that screen open, then choose Cancel. The lock is back.
-- [ ] 10. Type one wrong PIN, then the right one.
+- [x] 9. On the PC's own keyboard, press Ctrl+Alt+Del. Count to 10 with that screen open, then choose Cancel. The lock is back.
+- [x] 10. Type one wrong PIN, then the right one.
 
 ## Optional: leaving home
 Run part 1 again.

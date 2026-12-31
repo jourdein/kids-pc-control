@@ -24,25 +24,25 @@ Do [WINDOWS-RULES-TRIAL.md](WINDOWS-RULES-TRIAL.md) first. This installs the app
 4. Answer the questions. It names the account that will never be locked: that must be yours. Nothing shows while you type the PIN.
 5. It ends with an address and a QR code.
 
-- [ ] 1. It says `Done. Parental control is running.`
+- [x] 1. It says `Done. Parental control is running.`
 
 If a step fails, it undoes the changes. Send me a photo of the window.
 
 ## On your phone, on the home Wi-Fi
-- [ ] 2. Scan the QR code. A certificate warning is expected the first time: choose **Advanced** or **Show Details** and go on.
+- [x] 2. Scan the QR code. A certificate warning is expected the first time: choose **Advanced** or **Show Details** and go on.
       Before you do, check that the address is the one shown on the PC.
-- [ ] 3. Sign in with your PIN. Then open the same address on your Mac.
-- [ ] 4. In the router's settings, reserve this address for the PC.
+- [x] 3. Sign in with your PIN. Then open the same address on your Mac.
+- [x] 4. In the router's settings, reserve this address for the PC.
 
 ## Try it, signed in as the kids
-- [ ] 5. Press **LOCK NOW**. The PC locks at once. It unlocks by itself after 2 minutes, because of test mode.
-- [ ] 6. Lock again and unlock with the PIN at the PC.
-- [ ] 7. Roblox closes when it is opened (it is blocked from the start). Allow it on the page, and it opens.
-- [ ] 8. Turn the internet off on the page. Websites fail, but your phone can still reach the page. Turn it on again.
-- [ ] 9. Unplug the router's internet cable but leave the router on. **LOCK NOW** still works from the phone.
-- [ ] 10. Add a break that starts in 6 or more minutes. The warning shows 5 minutes before, then the PC locks.
-- [ ] 11. Lock the PC and restart it within the 2 minutes. It is locked again after signing in as the kids.
-- [ ] 12. Sign in to your own account while the PC is locked. You are not locked.
+- [x] 5. Press **LOCK NOW**. The PC locks at once. It unlocks by itself after 2 minutes, because of test mode.
+- [x] 6. Lock again and unlock with the PIN at the PC.
+- [x] 7. Roblox closes when it is opened (it is blocked from the start). Allow it on the page, and it opens.
+- [x] 8. Turn the internet off on the page. Websites fail, but your phone can still reach the page. Turn it on again.
+- [x] 9. Unplug the router's internet cable but leave the router on. **LOCK NOW** still works from the phone.
+- [x] 10. Add a break that starts in 6 or more minutes. The warning shows 5 minutes before, then the PC locks.
+- [x] 11. Lock the PC and restart it within the 2 minutes. It is locked again after signing in as the kids.
+- [x] 12. Sign in to your own account while the PC is locked. You are not locked.
 
 ## Make it permanent
 Only when 1 to 12 are fine. Sign the kids out, then run this in the administrator Command Prompt:
@@ -50,7 +50,7 @@ Only when 1 to 12 are fine. Sign the kids out, then run this in the administrato
     "C:\Program Files\KidsPcSetup\service\KidsPc.Service.exe" install
 
 It keeps your PIN and breaks.
-- [ ] 13. It says `Test mode is OFF.` Lock the PC, wait 3 minutes: it stays locked. Unlock it from the phone.
+- [x] 13. It says `Test mode is OFF.` Lock the PC, wait 3 minutes: it stays locked. Unlock it from the phone.
 
 Then delete `C:\Program Files\KidsPcSetup` and the zip.
 
