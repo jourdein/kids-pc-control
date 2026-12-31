@@ -149,4 +149,10 @@ Not in the logs, only ticked: check 5, a test-mode unlock after 2 minutes (no "T
 Observed: when Windows shuts down during a lock, the service starts one or two more covers that fail harmlessly (0x40010004, "A desktop named KidsPcLock already exists").
 For Task 9: the logs do not say why a lock started or ended (page, timer, break) or whether test mode is on, which made the above impossible to settle; consider logging both.
 Scheduled break: the user confirmed on 2026-12-31 that the PC locked by itself when the break started (their word, no log seen). Check 10 is settled. Whether it was still locked after 3 minutes with test mode off (check 13) was ticked but not mentioned in that answer.
-NEXT: Task 9, not yet approved to start, then the final whole-branch review.
+NEXT SESSION (the user asked on 2026-12-31 to save this for then; ask which parts to start):
+1. Log why each lock starts and ends (page, timer, break, away, PIN, test mode), and whether test mode is on.
+2. Fix the deferred minors listed above for Tasks 6, 7 and 8.
+3. Write WINDOWS-TESTS.md for Task 9: Safe Mode, Task Manager, signing out during a lock, five wrong PINs, phone hotspot (AWAY after 5 minutes), powered-off router, stopping the service or opening its folder as the kids, Sysinternals Desktops, full-screen game, several monitors, Microsoft Store Roblox, updating while locked or with a kid signed in, closing the setup window during "Stopping parental control", uninstall.
+4. Build a new publish/KidsPc-setup.zip (./build.sh). Installing over the current version keeps the PIN and breaks.
+5. After the user's test results: the final whole-branch review.
+Multiple agents are allowed only until 2027-01-04 08:00 Malaysia time.

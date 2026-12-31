@@ -17,7 +17,8 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 - All three Windows trials passed on the kids' PC (lock screen 2026-12-29, service 2026-12-30, rules 2026-12-31; one
   monitor).
 - Installed on the kids' PC on 2026-12-31. The user ticked every check in `WINDOWS-INSTALL.md` and confirmed that a
-  scheduled break locks the PC. Task 9 has not started.
+  scheduled break locks the PC. Task 9 has not started: the next steps are at
+  the end of `progress.md`.
 
 ## Build and test (on the Mac)
 
