@@ -14,9 +14,10 @@ page over home Wi-Fi without needing the internet. Everything runs on that PC: a
 ## Status
 
 - Tasks 1-8 are built and reviewed. The user approved the control page as it is.
-- Both Windows trials passed on the kids' PC (lock screen 2026-12-29, service 2026-12-30; one monitor).
-- The code of Tasks 7 and 8 has not run on Windows. The user's results of `WINDOWS-RULES-TRIAL.md`, then
-  `WINDOWS-INSTALL.md`, are still to come.
+- All three Windows trials passed on the kids' PC (lock screen 2026-12-29, service 2026-12-30, rules 2026-12-31; one
+  monitor).
+- The code of Task 8 (installer, page served from the service) has not run on Windows. The user's result of
+  `WINDOWS-INSTALL.md` is still to come.
 
 ## Build and test (on the Mac)
 
